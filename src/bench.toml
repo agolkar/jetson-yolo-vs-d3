@@ -1,0 +1,131 @@
+# YOLO vs D3 benchmark: the one place to change what runs. Every run stores a copy of this file with its results.
+
+# The everyday objects both models are asked about (order = report order).
+#   coco: COCO category    oi: Open Images labels that mean "present"    oi_absent: labels whose verified absence means
+#   "absent" (default: all of oi)    ask: D3's yes/no question (the YOLO score is its top confidence for the class)
+[classes.person]
+label = "Person"
+coco = "person"
+oi = ["Person", "Man", "Woman", "Boy", "Girl"]
+oi_absent = ["Person"]
+ask = "Is there a person in the image?"
+
+[classes.phone]
+label = "Phone"
+coco = "cell phone"
+oi = ["Mobile phone"]
+ask = "Is there a mobile phone in the image?"
+
+[classes.laptop]
+label = "Laptop"
+coco = "laptop"
+oi = ["Laptop"]
+ask = "Is there a laptop computer in the image?"
+
+[classes.cup]
+label = "Cup or mug"
+coco = "cup"
+oi = ["Coffee cup", "Mug"]
+ask = "Is there a cup or mug in the image?"
+
+[classes.bottle]
+label = "Bottle"
+coco = "bottle"
+oi = ["Bottle"]
+ask = "Is there a bottle in the image?"
+
+[classes.chair]
+label = "Chair"
+coco = "chair"
+oi = ["Chair"]
+ask = "Is there a chair in the image?"
+
+[classes.book]
+label = "Book"
+coco = "book"
+oi = ["Book"]
+ask = "Is there a book in the image?"
+
+[classes.tv]
+label = "TV or monitor"
+coco = "tv"
+oi = ["Television", "Computer monitor"]
+ask = "Is there a TV or computer monitor in the image?"
+
+[classes.keyboard]
+label = "Keyboard"
+coco = "keyboard"
+oi = ["Computer keyboard"]
+ask = "Is there a computer keyboard in the image?"
+
+[classes.plant]
+label = "Potted plant"
+coco = "potted plant"
+oi = ["Houseplant"]
+ask = "Is there a potted plant in the image?"
+
+# How many people: YOLO counts its person boxes at the dashboard threshold, D3 answers a choice question.
+[count]
+ask = "How many people are in the image?"
+choices = { "0" = "No people", "1" = "One person", "2" = "Two people", "3+" = "Three or more people" }
+
+[run]
+repeats = 3               # fresh processes per setting
+cool_below_c = 55         # before each measurement, wait until the hottest thermal zone is below this ...
+cool_max_s = 180          # ... or at most this long
+idle_s = 15               # idle power, measured at the start of each block
+sample_hz = 20            # power, load, clock and temperature sampling
+
+[yolo]
+models = ["yolo26n", "yolo26s", "yolo26m"]
+imgsz = [320, 480, 640, 960]
+precision = ["fp32", "fp16"]
+batch_model = "yolo26n"   # batch sizes beyond 1 are measured for this model at 640
+batches = [4, 8]
+conf = 0.35               # the dashboard's threshold, used to count people
+iou = 0.45
+warmup_frames = 50
+measure_frames = 300
+
+[d3]
+models = ["d3-edge", "d3-lite"]
+hub = "vllm-sr"
+width = 640               # one factor at a time around this setting ...
+questions = 6             # ... and this one (the dashboard asks 6)
+widths = [320, 640, 960, 1280]
+question_counts = [1, 2, 4, 8, 16]
+batch_model = "d3-lite"   # questions per forward pass, measured for this model with 8 questions
+batch_sizes = [1, 2, 4, 8]
+default_batch = 8
+model_batch = {}         # per-model questions per pass where the default does not fit in memory
+# Probed before the run and left out (shown in the report):
+excluded = { "d3-nano" = "d3-nano (2.2 billion parameters, 4.2 GB of weights in bfloat16) does not fit: its weights load, but warming up ran the board out of memory even at one question per pass (free memory fell to 186 MB of 7.25 GB, where the probe was stopped)." }
+kernel_model = "d3-lite"  # with and without the fast Gated DeltaNet kernels (flash-linear-attention)
+warmup_rounds = 3
+measure_rounds = 15
+
+[accuracy]
+seed = 42
+coco_images = 500
+coco_min_positives = 30   # per class
+oi_images = 300
+oi_min_each = 25          # verified present and verified absent, per class
+visible_area = 0.01       # "clearly visible": an instance covering at least this share of the image
+yolo = [["yolo26n", 640, "fp16"], ["yolo26s", 640, "fp16"], ["yolo26m", 640, "fp16"]]
+d3 = [["d3-edge", 640], ["d3-edge", 960], ["d3-lite", 640], ["d3-lite", 960]]
+
+[webcam]
+seconds = 120
+label_frames = 100
+yolo = ["yolo26n", 640, "fp16"]
+d3 = ["d3-lite", 640]
+repeats = 2
+
+[coldstart]
+yolo = [["yolo26n", 640, "fp16"], ["yolo26m", 640, "fp16"]]
+d3 = ["d3-edge", "d3-lite"]
+
+[power]
+modes = ["15W", "25W", "MAXN_SUPER"]   # each with locked clocks, plus 25W with normal clock scaling
+yolo = [["yolo26n", 640, "fp16"], ["yolo26s", 640, "fp16"]]
+d3 = [["d3-lite", 640]]

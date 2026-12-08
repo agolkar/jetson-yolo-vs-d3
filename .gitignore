@@ -1,0 +1,10 @@
+# Created on the Jetson by the benchmark; never committed
+cache/
+results/
+out/
+host/power-mode.orig
+host/l4t_dfs.conf
+host/.docker-group-existed
+host/.docker-images-before
+__pycache__/
+*.pyc

@@ -1,0 +1,981 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YOLO vs D3 on Jetson Orin Nano</title>
+<meta name="claude:search" content="A benchmark report comparing YOLO26 object detection with D3 image question answering on an NVIDIA Jetson Orin Nano. Line, bar, dot and heatmap charts cover speed, energy, memory, accuracy on COCO, Open Images and webcam frames, start-up time and power modes, with filters for precision and dataset and a table view under every chart.">
+<link rel="icon" href="data:,">
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface: #ffffff; --page: #f9f9f9; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+    --border: rgba(11, 11, 11, .10); --chip: #f0f0f0;
+    /* model identity: hue = family, step = size (validated ordinal ramps; smallest = slot color) */
+    --yolo26n: #257de0; --yolo26s: #1757ac; --yolo26m: #0e3d7e;
+    --d3-edge: #f47230; --d3-lite: #b9500f; --d3-nano: #7a3208;
+    /* ordered stages: neutral ramp */
+    --g1: #b3b3b3; --g2: #8c8c8c; --g3: #666666; --g4: #404040;
+    /* sequential (blue 100 -> 700) */
+    --q0: #f3f8fe; --q1: #cce3fd; --q2: #9dc8f7; --q3: #519ced; --q4: #2370cd; --q5: #1757ac; --q6: #0e3d7e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface: #191919; --page: #0b0b0b; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+      --border: rgba(255, 255, 255, .10); --chip: #262626;
+      --yolo26n: #338ced; --yolo26s: #1f69c6; --yolo26m: #1757ac;
+      --d3-edge: #e76624; --d3-lite: #c2541b; --d3-nano: #9c4012;
+      --g1: #4d4d4d; --g2: #6e6e6e; --g3: #949494; --g4: #c4c4c4;
+      --q0: #1d2733; --q1: #0e3d7e; --q2: #1757ac; --q3: #2370cd; --q4: #338ced; --q5: #84b9f3; --q6: #cce3fd;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+      color-scheme: dark;
+      --surface: #191919; --page: #0b0b0b; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+      --border: rgba(255, 255, 255, .10); --chip: #262626;
+      --yolo26n: #338ced; --yolo26s: #1f69c6; --yolo26m: #1757ac;
+      --d3-edge: #e76624; --d3-lite: #c2541b; --d3-nano: #9c4012;
+      --g1: #4d4d4d; --g2: #6e6e6e; --g3: #949494; --g4: #c4c4c4;
+      --q0: #1d2733; --q1: #0e3d7e; --q2: #1757ac; --q3: #2370cd; --q4: #338ced; --q5: #84b9f3; --q6: #cce3fd;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header.top { padding: 28px 32px 8px; max-width: 1280px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0; font-weight: 650; }
+  .meta { color: var(--ink2); margin: 6px 0 0; font-size: 14px; }
+  .filters { position: sticky; top: 0; z-index: 5; background: var(--page); border-bottom: 1px solid var(--border);
+             padding: 10px 32px; display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+  .filters .inner { max-width: 1280px; margin: 0 auto; width: 100%; display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
+  .seg { display: inline-flex; gap: 2px; background: var(--chip); border-radius: 8px; padding: 2px; }
+  .seg button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--ink2); padding: 5px 10px;
+                border-radius: 6px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--border); font-weight: 600; }
+  .seg button:disabled { opacity: .4; cursor: default; }
+  .seg button:focus-visible { outline: 2px solid var(--yolo26n); outline-offset: 1px; }
+  .flabel { font-size: 13px; color: var(--ink2); margin-right: 6px; }
+  nav.toc { max-width: 1280px; margin: 0 auto; padding: 6px 32px 0; font-size: 13px; color: var(--ink2); }
+  nav.toc a { color: var(--ink2); margin-right: 14px; text-decoration: none; }
+  nav.toc a:hover { color: var(--ink); text-decoration: underline; }
+  main { max-width: 1280px; margin: 0 auto; padding: 8px 32px 64px; }
+  section { margin-top: 34px; }
+  h2 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+  .lede { color: var(--ink2); margin: 0 0 14px; max-width: 900px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(480px, 100%), 1fr)); gap: 16px; }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); gap: 16px; }
+  @media (max-width: 560px) { .grid2, .grid3 { grid-template-columns: 1fr; } }
+  figure.fig { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px 12px; min-width: 0; }
+  figure.fig h3 { font-size: 15px; margin: 0; font-weight: 600; }
+  figure.fig .sub { font-size: 13px; color: var(--ink2); margin: 2px 0 8px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--ink2); margin: 2px 0 6px; min-height: 0; }
+  .legend .k { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .sw { width: 12px; height: 12px; border-radius: 3px; background: var(--c); }
+  .legend .ln { width: 16px; height: 2px; border-radius: 1px; background: var(--c); }
+  .chart { width: 100%; position: relative; }
+  .chart svg { display: block; width: 100%; overflow: visible; }
+  .empty { color: var(--ink2); font-size: 13px; padding: 26px 0; text-align: center; }
+  .note { font-size: 12.5px; color: var(--ink2); margin: 6px 0 0; }
+  details.tv { margin-top: 6px; font-size: 12.5px; }
+  details.tv summary { color: var(--ink2); cursor: pointer; }
+  details.tv table { border-collapse: collapse; margin-top: 6px; width: 100%; font-variant-numeric: tabular-nums; }
+  details.tv th, details.tv td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+  details.tv th:first-child, details.tv td:first-child, details.tv .tl { text-align: left; }
+  details.tv th { color: var(--ink2); font-weight: 500; }
+  .tv-wrap { overflow-x: auto; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 14px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .tile .l { font-size: 13px; color: var(--ink2); display: flex; align-items: center; gap: 6px; }
+  .tile .l .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c); flex: none; }
+  .tile .v { font-size: 28px; font-weight: 650; margin-top: 2px; line-height: 1.2; }
+  .tile .v small { font-size: 15px; font-weight: 500; color: var(--ink2); margin-left: 3px; }
+  .tile .d { font-size: 12.5px; color: var(--ink2); margin-top: 2px; }
+  ul.findings, ol.findings { margin: 0; padding-left: 20px; max-width: 980px; }
+  ul.findings li, ol.findings li { margin: 5px 0; }
+  .callout { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; }
+  .callout h3 { font-size: 15px; margin: 0 0 6px; }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; font-size: 13.5px; }
+  .kv dt { color: var(--ink2); }
+  .kv dd { margin: 0; }
+  .method p, .method li { max-width: 980px; }
+  .tip { position: fixed; z-index: 20; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+         box-shadow: 0 4px 16px rgba(0, 0, 0, .14); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; max-width: 320px; opacity: 0;
+         transition: opacity .08s; }
+  .tip .t { font-weight: 600; margin-bottom: 3px; }
+  .tip .r { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+  .tip .r i { width: 9px; height: 9px; border-radius: 2px; background: var(--c); flex: none; }
+  .axis text, .tick text { fill: var(--ink2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .axis path, .axis line { stroke: var(--axis); shape-rendering: crispEdges; }
+  .gridl line { stroke: var(--grid); shape-rendering: crispEdges; }
+  .gridl path { display: none; }
+  .alabel { fill: var(--ink2); font-size: 11.5px; }
+  .vlabel { fill: var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .rlabel { fill: var(--ink); font-size: 12.5px; }
+  .rlabel.dim { fill: var(--ink2); }
+  .halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+  .ref { stroke: var(--ink2); stroke-width: 1; }
+  .reftext { fill: var(--ink2); font-size: 11.5px; }
+  .cross { stroke: var(--ink2); stroke-width: 1; }
+  .band { fill: var(--grid); opacity: .45; }
+  .c-yolo26n { --c: var(--yolo26n); } .c-yolo26s { --c: var(--yolo26s); } .c-yolo26m { --c: var(--yolo26m); }
+  .c-d3-edge { --c: var(--d3-edge); } .c-d3-lite { --c: var(--d3-lite); } .c-d3-nano { --c: var(--d3-nano); }
+  .c-g1 { --c: var(--g1); } .c-g2 { --c: var(--g2); } .c-g3 { --c: var(--g3); } .c-g4 { --c: var(--g4); }
+  .mark { fill: var(--c); }
+  .line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .dot { fill: var(--c); stroke: var(--surface); stroke-width: 2; }
+  .whisk { stroke: var(--c); stroke-width: 2; stroke-linecap: round; }
+  .hit { fill: transparent; }
+  .hit:focus { outline: none; }
+  .hit:focus-visible + .focusring, .focusring { pointer-events: none; }
+  code { font-size: 12.5px; background: var(--chip); padding: 1px 4px; border-radius: 4px; }
+  .warnbox { border-left: 3px solid var(--g3); padding: 6px 12px; color: var(--ink2); font-size: 13.5px; margin: 10px 0; }
+</style>
+</head>
+<body class="viz-root">
+<header class="top">
+  <h1>YOLO vs D3 on a Jetson Orin Nano</h1>
+  <p class="meta" id="meta"></p>
+</header>
+<div class="filters" role="region" aria-label="Filters for every chart below">
+  <div class="inner">
+    <span><span class="flabel">YOLO precision</span><span class="seg" id="flt-prec"></span></span>
+    <span><span class="flabel">Accuracy measured on</span><span class="seg" id="flt-ds"></span></span>
+    <span><span class="flabel">Objects</span><span class="seg" id="flt-vis"></span></span>
+  </div>
+</div>
+<nav class="toc" aria-label="Sections">
+  <a href="#summary">Summary</a><a href="#d3-vs-yolo">What D3 adds</a><a href="#speed">Speed</a><a href="#efficiency">Energy and memory</a><a href="#accuracy">Accuracy</a>
+  <a href="#tradeoff">Trade-off</a><a href="#desk">At a desk</a><a href="#coldstart">Start-up</a><a href="#power">Power modes</a>
+  <a href="#method">Method</a>
+</nav>
+<main>
+  <section id="summary">
+    <h2>Summary</h2>
+    <p class="lede">Two kinds of model on one 8 GB Jetson. YOLO26 draws boxes around 80 kinds of object in every frame.
+      D3 (Decision 3.0, from the vLLM Semantic Router project) answers typed questions about an image with probabilities:
+      yes/no, multiple choice, or a score. They are compared on the questions both can answer (is there a person, a phone,
+      a cup…? how many people?) and on what each costs in time, energy and memory.</p>
+    <div class="tiles" id="tiles"></div>
+    <div class="callout"><h3>What the numbers say</h3><ul class="findings" id="findings"></ul></div>
+  </section>
+
+  <section id="d3-vs-yolo">
+    <h2>What D3 can do that YOLO can't</h2>
+    <p class="lede">YOLO answers one fixed question very fast: where are the objects of its 80 COCO classes in this image?
+      D3 answers a question you write, and gives a probability for each possible answer. That gives it abilities YOLO lacks,
+      at a cost in speed, energy and memory. The numbers below are from this run.</p>
+    <div class="grid2">
+      <div class="callout"><h3>Only D3</h3><ol class="findings" id="d3-only"></ol></div>
+      <div class="callout"><h3>What it costs, and what YOLO still does better</h3><ul class="findings" id="d3-cost"></ul></div>
+    </div>
+    <div class="callout" style="margin-top:16px"><h3>Use them together</h3><p id="d3-together" style="margin:0;max-width:980px"></p></div>
+  </section>
+
+  <section id="speed">
+    <h2>Speed</h2>
+    <p class="lede" id="speed-lede">Each setting ran 3 times in a fresh process after a warm-up, on frames of the desk clip (1280×720),
+      with the clocks locked at the maximum of the 25 W mode. Lines show the median; the table views give the spread.</p>
+    <div class="grid2" id="speed-grid"></div>
+  </section>
+
+  <section id="efficiency">
+    <h2>Energy and memory</h2>
+    <p class="lede">Power is the whole board's input (VDD_IN), sampled 20 times a second; energy is that power over the
+      measured time divided by the results produced. Memory is what the model's process took from the 8 GB that CPU and GPU share.</p>
+    <div class="grid2" id="eff-grid"></div>
+  </section>
+
+  <section id="accuracy">
+    <h2>Accuracy on the questions both can answer</h2>
+    <p class="lede" id="acc-lede"></p>
+    <div class="grid2" id="acc-grid"></div>
+  </section>
+
+  <section id="tradeoff">
+    <h2>Trade-off</h2>
+    <p class="lede">Accuracy against the time one image costs. Up and to the left is better; the grey line joins the
+      settings nothing else beats on both.</p>
+    <div id="trade-grid"></div>
+  </section>
+
+  <section id="desk">
+    <h2>At a desk</h2>
+    <p class="lede">The 2-minute desk clip replayed in real time, frame by frame as the camera delivered it: each model takes
+      the newest frame whenever it is free, as the dashboard does. Then both ran at once, as they would side by side.</p>
+    <div class="tiles" id="desk-tiles"></div>
+    <div id="desk-grid"></div>
+  </section>
+
+  <section id="coldstart">
+    <h2>Start-up</h2>
+    <p class="lede">From starting the process to the first result. <b>Files cold</b>: the operating system's file cache was emptied
+      first, as after a reboot. <b>Kernels cold</b> (D3): the compiled GPU kernel cache was empty too, as on the very first start.</p>
+    <div id="cold-grid"></div>
+  </section>
+
+  <section id="power">
+    <h2>Power modes</h2>
+    <p class="lede">The same settings in each power mode of the Orin Nano with locked clocks, and in 25 W with normal clock scaling
+      (how the dashboard runs).</p>
+    <div class="grid3" id="power-grid"></div>
+  </section>
+
+  <section id="method" class="method">
+    <h2>Method and environment</h2>
+    <div id="method-body"></div>
+  </section>
+</main>
+<script>/*__D3__*/</script>
+<script>
+"use strict";
+const DATA = __DATA__;
+const MODELS = { yolo26n: 'YOLO26n', yolo26s: 'YOLO26s', yolo26m: 'YOLO26m', 'd3-edge': 'd3-edge', 'd3-lite': 'd3-lite', 'd3-nano': 'd3-nano' };
+const YOLO = ['yolo26n', 'yolo26s', 'yolo26m'], D3M = ['d3-edge', 'd3-lite', 'd3-nano'];
+const DS_TITLE = { coco: 'COCO', openimages: 'Open Images', webcam: 'Desk webcam' };
+const STATE = { prec: 'fp16', ds: 'coco', vis: 'all' };
+const fmt = {
+  ms: (v) => v == null ? '–' : v >= 1000 ? `${d3.format(',.2f')(v / 1000)} s` : v >= 100 ? `${d3.format('.0f')(v)} ms` : v >= 10 ? `${d3.format('.1f')(v)} ms` : `${d3.format('.2f')(v)} ms`,
+  s: (v) => v == null ? '–' : v >= 10 ? `${d3.format('.0f')(v)} s` : `${d3.format('.1f')(v)} s`,
+  j: (v) => v == null ? '–' : v < 1 ? `${d3.format('.0f')(v * 1000)} mJ` : `${d3.format('.2f')(v)} J`,
+  w: (v) => v == null ? '–' : `${d3.format('.1f')(v)} W`,
+  mb: (v) => v == null ? '–' : v >= 1000 ? `${d3.format('.2f')(v / 1024)} GB` : `${d3.format('.0f')(v)} MB`,
+  p2: (v) => v == null ? '–' : d3.format('.2f')(v),
+  pct: (v) => v == null ? '–' : d3.format('.0%')(v),
+  n: (v) => v == null ? '–' : d3.format(',.0f')(v),
+};
+const ocf = (v) => v == null ? 'not logged' : d3.format(',.0f')(v);
+
+// ------------------------------------------------------------------ tooltip
+const tip = d3.select('body').append('div').attr('class', 'tip').attr('role', 'status');
+function showTip(ev, title, rows) {
+  tip.selectAll('*').remove();
+  tip.append('div').attr('class', 't').text(title);
+  for (const r of rows) {
+    const d = tip.append('div').attr('class', 'r' + (r.cls ? ` ${r.cls}` : ''));
+    if (r.cls) d.append('i');
+    d.append('span').text(r.text);
+  }
+  const { innerWidth: W, innerHeight: H } = window;
+  const box = tip.node().getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + box.width > W - 8) x = ev.clientX - box.width - 14;
+  if (y + box.height > H - 8) y = ev.clientY - box.height - 14;
+  tip.style('left', `${x}px`).style('top', `${y}px`).style('opacity', 1);
+}
+function hideTip() { tip.style('opacity', 0); }
+
+// ------------------------------------------------------------------ figure scaffolding
+function fig(parent, id, title, sub) {
+  const f = d3.select(parent).append('figure').attr('class', 'fig').attr('id', id);
+  f.append('h3').text(title);
+  if (sub) f.append('p').attr('class', 'sub').text(sub);
+  const legend = f.append('div').attr('class', 'legend');
+  const chart = f.append('div').attr('class', 'chart');
+  const note = f.append('p').attr('class', 'note').attr('hidden', true);
+  const tv = f.append('details').attr('class', 'tv');
+  tv.append('summary').text('Table view');
+  return { f, legend, chart, note, tv };
+}
+function legend(F, items, kind = 'sw') {
+  F.legend.selectAll('*').remove();
+  if (items.length < 2) return;
+  for (const it of items) {
+    const k = F.legend.append('span').attr('class', `k ${it.cls}`);
+    k.append('span').attr('class', kind === 'line' ? 'ln' : 'sw');
+    k.append('span').text(it.label);
+  }
+}
+function table(F, cols, rows) {
+  F.tv.selectAll('div').remove();
+  const t = F.tv.append('div').attr('class', 'tv-wrap').append('table');
+  t.append('thead').append('tr').selectAll('th').data(cols).join('th').attr('class', (c) => c.left ? 'tl' : null).text((c) => c.label);
+  t.append('tbody').selectAll('tr').data(rows).join('tr').selectAll('td').data((r) => cols.map((c) => ({ v: c.f ? c.f(r) : r[c.key], left: c.left })))
+    .join('td').attr('class', (d) => d.left ? 'tl' : null).text((d) => d.v == null ? '–' : d.v);
+}
+function note(F, text) { F.note.attr('hidden', text ? null : true).text(text || ''); }
+function empty(F, text) {
+  F.chart.selectAll('*').remove();
+  F.chart.append('div').attr('class', 'empty').text(text || 'Not measured in this run.');
+}
+function svgFor(F, height) {
+  F.chart.selectAll('*').remove();
+  const W = Math.max(280, F.chart.node().clientWidth);
+  const svg = F.chart.append('svg').attr('viewBox', `0 0 ${W} ${height}`).attr('height', height);
+  return { svg, W };
+}
+const ent = (m) => `c-${m}`;
+// a horizontal bar with a 4px rounded data end and a square base
+function hbar(x0, x1, y, h, r = 4) {
+  const w = Math.max(0, x1 - x0); r = Math.min(r, w, h / 2);
+  return `M${x0},${y}H${x1 - r}Q${x1},${y} ${x1},${y + r}V${y + h - r}Q${x1},${y + h} ${x1 - r},${y + h}H${x0}Z`;
+}
+function vbar(x, w, y0, y1, r = 4) {  // y1 above y0 (smaller)
+  const h = Math.max(0, y0 - y1); r = Math.min(r, h, w / 2);
+  return `M${x},${y0}V${y1 + r}Q${x},${y1} ${x + r},${y1}H${x + w - r}Q${x + w},${y1} ${x + w},${y1 + r}V${y0}Z`;
+}
+function gridY(g, y, W, m, ticks, f) {
+  g.append('g').attr('class', 'gridl').attr('transform', `translate(${m.l},0)`)
+    .call(d3.axisLeft(y).ticks(ticks).tickSize(-(W - m.l - m.r)).tickFormat(''));
+  g.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`)
+    .call(d3.axisLeft(y).ticks(ticks).tickSize(0).tickPadding(8).tickFormat(f)).call((a) => a.select('.domain').remove());
+}
+
+// ------------------------------------------------------------------ line chart (one y axis)
+function lineChart(F, o) {
+  const series = o.series.filter((s) => s.points.length);
+  if (!series.length) return empty(F, o.empty);
+  const m = { t: 12, r: o.right ?? 92, b: 40, l: 58 }, H = o.height || 250;
+  const { svg, W } = svgFor(F, H);
+  const xs = [...new Set(series.flatMap((s) => s.points.map((p) => p.x)))].sort((a, b) => a - b);
+  let xdom = o.xdomain || d3.extent(xs);
+  if (xdom[0] === xdom[1]) xdom = [xdom[0] / 1.5, xdom[0] * 1.5];  // one setting only (smoke runs)
+  const x = (o.xlog ? d3.scaleLog().base(2) : d3.scaleLinear()).domain(xdom).range([m.l, W - m.r]);
+  const ymax = o.ymax ?? d3.max(series.flatMap((s) => s.points.map((p) => p.hi ?? p.y))) * 1.08;
+  const y = d3.scaleLinear().domain([o.ymin ?? 0, ymax || 1]).nice().range([H - m.b, m.t]);
+  gridY(svg, y, W, m, 5, o.yfmt);
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).tickValues(o.xticks || xs).tickFormat(o.xfmt || d3.format('~s')).tickSizeOuter(0));
+  svg.append('text').attr('class', 'alabel').attr('x', W - m.r).attr('y', H - 6).attr('text-anchor', 'end').text(o.xlabel);
+  svg.append('text').attr('class', 'alabel').attr('x', m.l).attr('y', m.t - 2).attr('dy', '-0.2em').text(o.ylabel);
+  for (const r of o.refs || []) {
+    svg.append('line').attr('class', 'ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(r.y)).attr('y2', y(r.y));
+    svg.append('text').attr('class', 'reftext').attr('x', W - m.r + 6).attr('y', y(r.y)).attr('dy', '0.32em').text(r.label);
+  }
+  if (o.diagonal) {
+    svg.append('line').attr('class', 'ref').attr('x1', x(0)).attr('y1', y(0)).attr('x2', x(1)).attr('y2', y(1));
+  }
+  const line = d3.line().x((p) => x(p.x)).y((p) => y(p.y)).curve(o.curve || d3.curveLinear).defined((p) => p.y != null);
+  const gs = svg.append('g').selectAll('g').data(series).join('g').attr('class', (s) => s.cls);
+  gs.append('path').attr('class', 'line').attr('d', (s) => line(s.points));
+  if (!o.noDots) gs.selectAll('circle').data((s) => s.points.filter((p) => p.y != null)).join('circle').attr('class', 'dot')
+    .attr('cx', (p) => x(p.x)).attr('cy', (p) => y(p.y)).attr('r', o.dotR || 4);
+  // end labels, only when they do not collide
+  const ends = series.map((s) => { const p = s.points.filter((q) => q.y != null).at(-1); return { s, y: y(p.y), x: x(p.x) }; })
+    .sort((a, b) => a.y - b.y);
+  const clash = ends.some((e, i) => i && e.y - ends[i - 1].y < 13);
+  if (!clash && !o.noEndLabels) {
+    svg.append('g').selectAll('text').data(ends).join('text').attr('class', 'rlabel halo').attr('x', (e) => e.x + 9).attr('y', (e) => e.y)
+      .attr('dy', '0.32em').text((e) => e.s.label);
+  }
+  legend(F, series.map((s) => ({ label: s.label, cls: s.cls })), 'line');
+  // crosshair + tooltip at the nearest x
+  const cross = svg.append('line').attr('class', 'cross').attr('y1', m.t).attr('y2', H - m.b).style('opacity', 0);
+  svg.append('rect').attr('class', 'hit').attr('x', m.l).attr('y', m.t).attr('width', W - m.l - m.r).attr('height', H - m.t - m.b)
+    .on('mousemove', (ev) => {
+      const [px] = d3.pointer(ev);
+      const xv = xs.reduce((a, b) => Math.abs(x(b) - px) < Math.abs(x(a) - px) ? b : a);
+      cross.attr('x1', x(xv)).attr('x2', x(xv)).style('opacity', 1);
+      const rows = series.map((s) => { const p = s.points.find((q) => q.x === xv); return p && p.y != null ? { cls: s.cls, text: `${s.label}: ${o.tfmt ? o.tfmt(p) : o.yfmt(p.y)}` } : null; }).filter(Boolean);
+      showTip(ev, o.ttitle ? o.ttitle(xv) : `${xv}`, rows);
+    })
+    .on('mouseleave', () => { cross.style('opacity', 0); hideTip(); });
+}
+
+// ------------------------------------------------------------------ horizontal bars (optionally stacked)
+function hBars(F, rows, o) {
+  if (!rows.length) return empty(F, o.empty);
+  const parts = o.parts || [{ key: 'value' }];
+  const rowH = 30, barH = 16, m = { t: 6, r: 84, b: o.axis === false ? 6 : 30, l: o.labelW || 150 };
+  const H = m.t + m.b + rows.length * rowH;
+  const { svg, W } = svgFor(F, H);
+  const total = (r) => d3.sum(parts, (p) => r[p.key] || 0);
+  const x = d3.scaleLinear().domain([0, o.max ?? (d3.max(rows, total) * 1.05 || 1)]).nice().range([m.l, W - m.r]);
+  if (o.axis !== false) {
+    svg.append('g').attr('class', 'gridl').attr('transform', `translate(0,${H - m.b})`)
+      .call(d3.axisBottom(x).ticks(5).tickSize(-(H - m.t - m.b)).tickFormat(''));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`)
+      .call(d3.axisBottom(x).ticks(5).tickFormat(o.tick || o.fmt).tickSizeOuter(0)).call((a) => a.select('.domain').remove());
+  }
+  for (const r of o.refs || []) {
+    svg.append('line').attr('class', 'ref').attr('x1', x(r.x)).attr('x2', x(r.x)).attr('y1', m.t).attr('y2', H - m.b);
+    svg.append('text').attr('class', 'reftext').attr('x', x(r.x) + 4).attr('y', m.t + 8).text(r.label);
+  }
+  const g = svg.append('g').selectAll('g').data(rows).join('g').attr('transform', (_, i) => `translate(0,${m.t + i * rowH})`);
+  g.append('text').attr('class', (r) => 'rlabel' + (r.dim ? ' dim' : '')).attr('x', m.l - 10).attr('y', rowH / 2).attr('dy', '0.32em')
+    .attr('text-anchor', 'end').text((r) => r.label);
+  g.each(function (r) {
+    let x0 = x(0);
+    const nz = parts.filter((p) => (r[p.key] || 0) > 0);
+    nz.forEach((p, i) => {
+      const last = i === nz.length - 1;
+      const x1 = x0 + (x(r[p.key]) - x(0));
+      const gap = last ? 0 : 2;
+      d3.select(this).append('path').attr('class', `mark ${p.cls || r.cls}`)
+        .attr('d', last ? hbar(x0, x1, (rowH - barH) / 2, barH) : `M${x0},${(rowH - barH) / 2}h${Math.max(0, x1 - x0 - gap)}v${barH}h${-Math.max(0, x1 - x0 - gap)}Z`);
+      x0 = x1;
+    });
+    d3.select(this).append('text').attr('class', 'vlabel').attr('x', x0 + 6).attr('y', rowH / 2).attr('dy', '0.32em')
+      .text(o.vlabel ? o.vlabel(r) : o.fmt(total(r)));
+  });
+  g.append('rect').attr('class', 'hit').attr('x', 0).attr('width', W).attr('height', rowH)
+    .on('mousemove', (ev, r) => showTip(ev, r.tipTitle || r.label, r.tip || parts.map((p) => ({ cls: p.cls || r.cls, text: `${p.label || 'Value'}: ${o.fmt(r[p.key])}` }))))
+    .on('mouseleave', hideTip);
+  if (o.parts && o.parts.length > 1) legend(F, o.parts.map((p) => ({ label: p.label, cls: p.cls })));
+  else F.legend.selectAll('*').remove();
+}
+
+// ------------------------------------------------------------------ vertical columns (one series per chart)
+function columns(F, rows, o) {
+  if (!rows.length) return empty(F, o.empty);
+  const m = { t: 22, r: 12, b: 40, l: 52 }, H = o.height || 210;
+  const { svg, W } = svgFor(F, H);
+  const x = d3.scaleBand().domain(rows.map((r) => r.label)).range([m.l, W - m.r]).padding(0.35);
+  const y = d3.scaleLinear().domain([0, d3.max(rows, (r) => r.value) * 1.1 || 1]).nice().range([H - m.b, m.t]);
+  gridY(svg, y, W, m, 4, o.tick || o.fmt);
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickSizeOuter(0))
+    .selectAll('.tick text').each(function (d) {
+      const lines = String(d).split('\n');
+      if (lines.length < 2) return;
+      const t = d3.select(this).text(null);
+      lines.forEach((ln, k) => t.append('tspan').attr('x', 0).attr('dy', k ? '1.1em' : '0.71em').text(ln));
+    });
+  svg.append('text').attr('class', 'alabel').attr('x', W - m.r).attr('y', H - 4).attr('text-anchor', 'end').text(o.xlabel || '');
+  const bw = Math.min(24, x.bandwidth());
+  const g = svg.append('g').selectAll('g').data(rows).join('g');
+  g.append('path').attr('class', (r) => `mark ${r.cls}`).attr('d', (r) => vbar(x(r.label) + (x.bandwidth() - bw) / 2, bw, y(0), y(r.value)));
+  g.append('text').attr('class', 'vlabel').attr('text-anchor', 'middle').attr('x', (r) => x(r.label) + x.bandwidth() / 2)
+    .attr('y', (r) => y(r.value) - 6).text((r) => o.fmt(r.value));
+  g.append('rect').attr('class', 'hit').attr('x', (r) => x(r.label)).attr('width', x.bandwidth()).attr('y', m.t).attr('height', H - m.t - m.b)
+    .on('mousemove', (ev, r) => showTip(ev, r.tipTitle || r.label, r.tip || [{ cls: r.cls, text: o.fmt(r.value) }])).on('mouseleave', hideTip);
+  F.legend.selectAll('*').remove();
+}
+
+// ------------------------------------------------------------------ dot plot with optional interval (rows)
+function dotPlot(F, rows, o) {
+  rows = rows.filter((r) => r.value != null);
+  if (!rows.length) return empty(F, o.empty);
+  const rowH = 28, m = { t: 6, r: 70, b: 32, l: o.labelW || 150 };
+  const H = m.t + m.b + rows.length * rowH;
+  const { svg, W } = svgFor(F, H);
+  const lo = d3.min(rows, (r) => r.lo ?? r.value), hi = d3.max(rows, (r) => r.hi ?? r.value);
+  const x = (o.log ? d3.scaleLog().domain([lo / 1.6, hi * 1.6]) : d3.scaleLinear().domain(o.domain || [0, hi * 1.05])).range([m.l, W - m.r]);
+  if (!o.log && !o.domain) x.nice();
+  svg.append('g').attr('class', 'gridl').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).tickValues(o.log ? logTicks(x) : null).ticks(5).tickSize(-(H - m.t - m.b)).tickFormat(''));
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`)
+    .call(d3.axisBottom(x).tickValues(o.log ? logTicks(x) : null).ticks(5).tickFormat(o.tick || o.fmt).tickSizeOuter(0)).call((a) => a.select('.domain').remove());
+  const g = svg.append('g').selectAll('g').data(rows).join('g').attr('class', (r) => r.cls).attr('transform', (_, i) => `translate(0,${m.t + i * rowH})`);
+  g.append('text').attr('class', (r) => 'rlabel' + (r.dim ? ' dim' : '')).attr('x', m.l - 10).attr('y', rowH / 2).attr('dy', '0.32em').attr('text-anchor', 'end').text((r) => r.label);
+  g.filter((r) => r.lo != null).append('line').attr('class', 'whisk').attr('x1', (r) => x(r.lo)).attr('x2', (r) => x(r.hi)).attr('y1', rowH / 2).attr('y2', rowH / 2);
+  g.append('circle').attr('class', 'dot').attr('cx', (r) => x(r.value)).attr('cy', rowH / 2).attr('r', 5);
+  g.append('text').attr('class', 'vlabel').attr('x', (r) => x(r.hi ?? r.value) + 9).attr('y', rowH / 2).attr('dy', '0.32em').text((r) => o.fmt(r.value));
+  g.append('rect').attr('class', 'hit').attr('width', W).attr('height', rowH)
+    .on('mousemove', (ev, r) => showTip(ev, r.label, r.tip || [{ cls: r.cls, text: o.fmt(r.value) }])).on('mouseleave', hideTip);
+  svg.append('text').attr('class', 'alabel').attr('x', W - m.r).attr('y', H - 2).attr('text-anchor', 'end').text(o.xlabel || '');
+  F.legend.selectAll('*').remove();
+}
+function logTicks(x) {
+  const [a, b] = x.domain();
+  const out = [];
+  for (let e = Math.floor(Math.log10(a)); e <= Math.ceil(Math.log10(b)); e++) for (const k of [1, 2, 5]) { const v = k * 10 ** e; if (v >= a && v <= b) out.push(v); }
+  return out;
+}
+
+// ------------------------------------------------------------------ heatmap (rows x columns, sequential blue, value in cell)
+function heatmap(F, rows, cols, val, o) {
+  if (!rows.length || !cols.length) return empty(F, o.empty);
+  const cw = Math.max(52, Math.min(86, ((F.chart.node().clientWidth || 600) - (o.labelW || 120)) / cols.length));
+  const ch = 26, m = { t: o.top || 40, r: 8, b: 8, l: o.labelW || 120 };
+  const W = m.l + m.r + cols.length * cw, H = m.t + m.b + rows.length * ch;
+  F.chart.selectAll('*').remove();
+  const svg = F.chart.append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).style('max-width', `${W}px`);
+  const cs = getComputedStyle(document.body);
+  const ramp = ['--q0', '--q1', '--q2', '--q3', '--q4', '--q5', '--q6'].map((v) => cs.getPropertyValue(v).trim());
+  const color = d3.scaleLinear().domain(d3.range(7).map((i) => (o.min ?? 0) + i * ((o.max ?? 1) - (o.min ?? 0)) / 6)).range(ramp).clamp(true);
+  svg.append('g').selectAll('text').data(cols).join('text').attr('class', 'alabel').attr('text-anchor', 'middle')
+    .attr('y', m.t - 8).each(function (c, i) {
+      const lines = (c.short || c.label).split('\n');
+      const t = d3.select(this);
+      lines.forEach((ln, k) => t.append('tspan').attr('x', m.l + i * cw + cw / 2).attr('dy', k ? '1.15em' : `${-(lines.length - 1) * 1.15}em`).text(ln));
+    });
+  const g = svg.append('g').selectAll('g').data(rows).join('g').attr('transform', (_, i) => `translate(0,${m.t + i * ch})`);
+  g.append('text').attr('class', 'rlabel').attr('x', m.l - 8).attr('y', ch / 2).attr('dy', '0.32em').attr('text-anchor', 'end').text((r) => r.label);
+  g.each(function (r) {
+    cols.forEach((c, j) => {
+      const v = val(r, c);
+      const fill = v == null ? 'transparent' : color(v);
+      const cell = d3.select(this).append('g').attr('transform', `translate(${m.l + j * cw},0)`);
+      cell.append('rect').attr('x', 1).attr('y', 1).attr('width', cw - 2).attr('height', ch - 2).attr('rx', 3).attr('fill', fill)
+        .attr('stroke', v == null ? 'var(--grid)' : 'none');
+      const lum = v == null ? 1 : d3.lab(fill).l;
+      cell.append('text').attr('x', cw / 2).attr('y', ch / 2).attr('dy', '0.32em').attr('text-anchor', 'middle')
+        .style('font-size', '12px').style('font-variant-numeric', 'tabular-nums')
+        .attr('fill', v == null ? 'var(--ink2)' : (lum < 55 ? '#ffffff' : '#191919')).text(v == null ? '–' : o.fmt(v));
+      cell.append('rect').attr('class', 'hit').attr('width', cw).attr('height', ch)
+        .on('mousemove', (ev) => showTip(ev, `${r.label} · ${c.label}`, o.tip ? o.tip(r, c, v) : [{ text: v == null ? 'not measured' : o.fmt(v) }]))
+        .on('mouseleave', hideTip);
+    });
+  });
+  F.legend.selectAll('*').remove();
+}
+
+// ------------------------------------------------------------------ scatter with labels and a frontier
+function scatter(F, pts, o) {
+  pts = pts.filter((p) => p.x != null && p.y != null);
+  if (!pts.length) return empty(F, o.empty);
+  const m = { t: 14, r: 110, b: 42, l: 56 }, H = o.height || 330;
+  const { svg, W } = svgFor(F, H);
+  const x = d3.scaleLog().domain([d3.min(pts, (p) => p.x) / 1.5, d3.max(pts, (p) => p.x) * 1.5]).range([m.l, W - m.r]);
+  const y = d3.scaleLinear().domain([Math.max(0, d3.min(pts, (p) => p.y) - 0.1), Math.min(1, d3.max(pts, (p) => p.y) + 0.05)]).nice().range([H - m.b, m.t]);
+  gridY(svg, y, W, m, 5, d3.format('.2f'));
+  svg.append('g').attr('class', 'gridl').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickValues(logTicks(x)).tickSize(-(H - m.t - m.b)).tickFormat(''));
+  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickValues(logTicks(x)).tickFormat(fmt.ms).tickSizeOuter(0)).call((a) => a.select('.domain').remove());
+  svg.append('text').attr('class', 'alabel').attr('x', W - m.r).attr('y', H - 6).attr('text-anchor', 'end').text(o.xlabel);
+  svg.append('text').attr('class', 'alabel').attr('x', m.l).attr('y', m.t - 4).text(o.ylabel);
+  // Pareto frontier: lower time and higher score
+  const sorted = [...pts].sort((a, b) => a.x - b.x);
+  const front = [];
+  for (const p of sorted) if (!front.length || p.y > front.at(-1).y) front.push(p);
+  if (front.length > 1) svg.append('path').attr('class', 'ref').attr('fill', 'none').attr('d', d3.line().x((p) => x(p.x)).y((p) => y(p.y)).curve(d3.curveStepAfter)(front));
+  const g = svg.append('g').selectAll('g').data(pts).join('g').attr('class', (p) => p.cls);
+  g.append('circle').attr('class', 'dot').attr('cx', (p) => x(p.x)).attr('cy', (p) => y(p.y)).attr('r', 6);
+  // labels: right of the point, nudged down when a neighbour's label would overlap
+  const placed = [];
+  g.append('text').attr('class', 'rlabel halo').attr('dy', '0.32em').each(function (p) {
+    let ly = y(p.y);
+    const lx = x(p.x) + 10;
+    while (placed.some((q) => Math.abs(q.y - ly) < 13 && Math.abs(q.x - lx) < 90)) ly += 13;
+    placed.push({ x: lx, y: ly });
+    d3.select(this).attr('x', lx).attr('y', ly).text(p.label);
+  });
+  g.append('circle').attr('class', 'hit').attr('cx', (p) => x(p.x)).attr('cy', (p) => y(p.y)).attr('r', 14)
+    .on('mousemove', (ev, p) => showTip(ev, p.label, p.tip)).on('mouseleave', hideTip);
+  legend(F, o.legend || []);
+}
+
+// ------------------------------------------------------------------ helpers over the data
+const pick = (arr, f) => (arr || []).find(f);
+function yoloAt(model, size, prec, batch = 1) { return pick(DATA.yolo_speed, (r) => r.model === model && r.imgsz === size && r.precision === prec && r.batch === batch); }
+const bsOf = (model) => DATA.config.d3.model_batch?.[model] ?? DATA.config.d3.default_batch;
+function d3At(model, key, kernels = 'fla', bs = bsOf(model)) { return pick(DATA.d3_speed, (r) => r.model === model && r.key === key && r.kernels === kernels && r.batch_size === bs); }
+const BASE_W = DATA.config.d3.width;
+const DASH = `dash-s${BASE_W}`;
+function tile(parent, label, value, unit, detail, cls) {
+  const t = d3.select(parent).append('div').attr('class', 'tile');
+  const l = t.append('div').attr('class', 'l' + (cls ? ` ${cls}` : ''));
+  if (cls) l.append('span').attr('class', 'dot');
+  l.append('span').text(label);
+  const v = t.append('div').attr('class', 'v').text(value);
+  if (unit) v.append('small').text(unit);
+  if (detail) t.append('div').attr('class', 'd').text(detail);
+}
+function split(str) { const m = /^([\d.,]+)\s*(.*)$/.exec(str || ''); return m ? [m[1], m[2]] : [str, '']; }
+
+// ------------------------------------------------------------------ sections
+function renderSummary() {
+  const el = document.getElementById('tiles'); el.replaceChildren();
+  const p = STATE.prec;
+  const yn = yoloAt('yolo26n', 640, p), dl = d3At('d3-lite', DASH);
+  const both = DATA.replay.yolo_both, alone = DATA.replay.yolo_alone;
+  let [v, u] = split(fmt.ms(yn?.ms));
+  tile(el, `YOLO26n, one frame (640, ${p.toUpperCase()})`, v, u, yn ? `${fmt.n(yn.fps)} frames/s · p95 ${fmt.ms(yn.p95)}` : 'not measured', 'c-yolo26n');
+  [v, u] = split(fmt.ms(dl?.ms));
+  tile(el, `d3-lite, the dashboard's ${dl?.n_questions ?? 6} questions`, v, u, dl ? `${fmt.ms(dl.ms / dl.n_questions)} per question · ${fmt.n(dl.tokens)} tokens` : 'not measured', 'c-d3-lite');
+  [v, u] = split(fmt.j(yn?.energy_j));
+  tile(el, 'Energy per YOLO26n frame', v, u, dl ? `d3-lite: ${fmt.j(dl.energy_j)} per answer round` : '', 'c-yolo26n');
+  const da = DATA.replay.d3_alone, db = DATA.replay.d3_both;
+  if (da && db) { [v, u] = split(fmt.ms(db.latency_ms)); tile(el, 'd3-lite answer with YOLO26n running too', v, u, `alone: ${fmt.ms(da.latency_ms)}; YOLO26n stays at ${fmt.n(both?.fps)} frames/s`, 'c-d3-lite'); }
+  const ul = d3.select('#findings'); ul.selectAll('*').remove();
+  ul.selectAll('li').data(DATA.findings.length ? DATA.findings : ['No results yet.']).join('li').text((d) => d);
+}
+
+function renderAssessment() {
+  const yn = yoloAt('yolo26n', 640, 'fp16'), dl = d3At('d3-lite', DASH);
+  const cfg = (ds, fam) => DATA.accuracy.configs.filter((c) => c.dataset === ds && c.variant === 'all' && c.family === fam && c.map != null)
+    .sort((a, b) => b.map - a.map)[0];
+  const cal = (id) => pick(DATA.accuracy.calibration, (c) => c.dataset === 'coco' && c.id === id);
+  const cnt = (fam) => DATA.accuracy.counts.filter((c) => c.dataset === 'coco' && c.family === fam).sort((a, b) => b.accuracy - a.accuracy)[0];
+  const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const dq = (DATA.dashboard_questions || []).map((q) => `"${esc(q.instructions)}"`);
+  const r = DATA.replay, x = (a, b) => (a && b ? `${d3.format('.0f')(a / b)} times` : null);
+  const only = [
+    `<b>Recognise what YOLO was never trained on.</b> A question such as "Is there a whiteboard?", "Is the person wearing a headset?" ` +
+      `or "Is there a cable on the floor?" is just text to D3. YOLO knows its 80 classes; anything else needs new data and retraining.`,
+    `<b>Judge relations and actions, not just objects.</b> "Is someone holding a phone?" is not "is there a phone?": YOLO finds a phone ` +
+      `wherever it lies, D3 judges whether it is in someone's hand` +
+      (r.agreement?.phone != null ? ` (on the desk clip the two agree on "phone" ${fmt.pct(r.agreement.phone)} of the time)` : '') +
+      `. ${dq.length ? `Of the dashboard's questions, ${dq.filter((q) => /looking|doing/.test(q)).join(' and ') || 'several'} have no YOLO equivalent.` : ''}`,
+    `<b>Judge the whole scene.</b> ${dq.filter((q) => /taken|lit/.test(q)).join(' and ') || 'Questions about place and light'} are about the image, not an object in it.`,
+    `<b>Answer in the form that fits.</b> Yes/no, multiple choice, or an ordered scale; what counts as "yes" can be spelt out ` +
+      `("only if the phone is in the hand"), and the context given ("A frame from a live webcam.").`,
+    (() => {
+      const cd = cal('d3-lite-640');
+      const ys = DATA.accuracy.calibration.filter((c) => c.dataset === 'coco' && c.family === 'yolo').map((c) => c.ece);
+      return `<b>Give a probability for every possible answer.</b> For "What is the person doing?" D3 returns a probability for each of ` +
+        `the options, for a yes/no question the probability of yes; YOLO gives a confidence per box, for its own classes only.` +
+        (cd && ys.length ? ` How well such numbers match reality is similar for both: on COCO the calibration error is ${fmt.p2(cd.ece)} ` +
+          `for d3-lite and ${fmt.p2(d3.min(ys))}–${fmt.p2(d3.max(ys))} for the YOLO models (see "Can a score be read as a probability?").` : '');
+    })(),
+    (() => {
+      const yo = cfg('openimages', 'yolo'), dd = cfg('openimages', 'd3'), yc = cfg('coco', 'yolo'), dc = cfg('coco', 'd3');
+      const ci = (c) => (c.ci ? ` (95%: ${fmt.p2(c.ci[0])}–${fmt.p2(c.ci[1])})` : '');
+      const overlap = yo?.ci && dd?.ci && yo.ci[1] >= dd.ci[0] && dd.ci[1] >= yo.ci[0];
+      return yo && dd && dd.map > yo.map ? `<b>Tend to hold up better on unfamiliar images.</b> On Open Images, new to both, the best D3 ` +
+        `setting, ${dd.label}, reaches a mean AP of ${fmt.p2(dd.map)}${ci(dd)}, the best YOLO, ${yo.label}, ${fmt.p2(yo.map)}${ci(yo)}` +
+        (overlap ? '; the intervals overlap, so this is an indication rather than a proof' : '') +
+        (yc && dc ? `. On COCO, YOLO's own training source, YOLO leads: ${fmt.p2(yc.map)}${ci(yc)} against ${fmt.p2(dc.map)}${ci(dc)}.` : '.') : null;
+    })(),
+  ].filter(Boolean);
+  d3.select('#d3-only').selectAll('li').data(only).join('li').html((t) => t);
+  const cy = cnt('yolo'), cd = cnt('d3');
+  const cost = [
+    yn && dl ? `<b>Time:</b> ${fmt.ms(dl.ms)} for the dashboard's ${dl.n_questions} questions (d3-lite) against ${fmt.ms(yn.ms)} for a YOLO26n frame, ` +
+      `about ${x(dl.ms, yn.ms)} longer; every extra question adds time, while YOLO answers all its classes in one pass.` : null,
+    yn && dl && yn.energy_j && dl.energy_j ? `<b>Energy:</b> ${fmt.j(dl.energy_j)} per answer round against ${fmt.j(yn.energy_j)} per frame, about ${x(dl.energy_j, yn.energy_j)} as much.` : null,
+    yn && dl && yn.mem_mb && dl.mem_mb ? `<b>Memory:</b> ${fmt.mb(dl.mem_mb)} against ${fmt.mb(yn.mem_mb)}, about ${x(dl.mem_mb, yn.mem_mb)} as much, of the ${fmt.mb(DATA.env.mem_total_mb)} the board has; ` +
+      (DATA.config.d3.excluded?.['d3-nano'] ? `the 2.2-billion-parameter d3-nano does not fit at all.` : '') : null,
+    `<b>No boxes:</b> D3 says whether something is there, not where; no positions, no tracking.`,
+    cy && cd ? `<b>Counting:</b> on COCO's people counts YOLO is slightly better: ${fmt.pct(cy.accuracy)} exact (${cy.label}) against ${fmt.pct(cd.accuracy)} (${cd.label}).` : null,
+  ].filter(Boolean);
+  d3.select('#d3-cost').selectAll('li').data(cost).join('li').html((t) => t);
+  const yb = r.yolo_both, ya = r.yolo_alone, da = r.d3_alone, db = r.d3_both;
+  d3.select('#d3-together').text(
+    `They complement each other: YOLO watches every frame for whether a person or phone is there and where, D3 answers the richer questions ` +
+    `(what the person is doing, whether they hold the phone, the light) about once a second.` +
+    (yb && ya && da && db ? ` Both fit on the board at once: on the desk clip YOLO26n stayed at ${fmt.n(yb.fps)} frames/s (camera to result ` +
+      `${fmt.ms(ya.latency_ms)} alone, ${fmt.ms(yb.latency_ms)} with D3), and d3-lite's answers took ${fmt.ms(db.latency_ms)} instead of ${fmt.ms(da.latency_ms)}.` : ''));
+}
+
+function renderSpeed() {
+  const grid = document.getElementById('speed-grid'); grid.replaceChildren();
+  const reps = DATA.config.run.repeats;
+  d3.select('#speed-lede').text(`Each setting ran ${reps === 1 ? 'once' : `${reps} times`} in a fresh process after a warm-up, on frames of the desk clip ` +
+    `(1280×720), with the clocks locked at the maximum of the 25 W mode. Lines show the median${reps > 1 ? '; the table views give the spread of the repeats' : ''}.`);
+  const p = STATE.prec;
+  const sizes = DATA.config.yolo.imgsz;
+  // 1. YOLO frame time vs input size
+  let F = fig(grid, 'f-yolo-size', 'YOLO: time per frame by input size', `Pre-processing, network and box decoding, one frame at a time (${p.toUpperCase()}).`);
+  const ys = YOLO.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: sizes.map((s) => yoloAt(m, s, p)).filter(Boolean).map((r) => ({ x: r.imgsz, y: r.ms, r })) }));
+  lineChart(F, { series: ys, xlabel: 'input size (px)', ylabel: 'ms per frame', yfmt: (v) => d3.format('~f')(v), xticks: sizes, xfmt: d3.format('d'),
+    tfmt: (pt) => `${fmt.ms(pt.y)} (p95 ${fmt.ms(pt.r.p95)}, ${fmt.n(pt.r.fps)} fps)`, ttitle: (x) => `${x} px` });
+  table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Size', key: 'imgsz' }, { label: 'Precision', key: 'precision' },
+    { label: 'Median', f: (r) => fmt.ms(r.ms) }, { label: 'Spread of repeats', f: (r) => `${fmt.ms(r.ms_lo)}–${fmt.ms(r.ms_hi)}` },
+    { label: 'p95', f: (r) => fmt.ms(r.p95) }, { label: 'p99', f: (r) => fmt.ms(r.p99) }, { label: 'Frames/s', f: (r) => fmt.n(r.fps) },
+    { label: 'GPU load', f: (r) => r.gpu_load == null ? '–' : `${d3.format('.0f')(r.gpu_load)}%` }, { label: 'Over-current alarms/s', f: (r) => ocf(r.oc_per_s) }],
+    DATA.yolo_speed.filter((r) => r.batch === 1));
+  // 2. stages at 640
+  F = fig(grid, 'f-yolo-stages', 'YOLO: where a frame\'s time goes (640)', 'Letterbox and normalise on the CPU, the TensorRT network on the GPU (copies included), then box decoding and NMS.');
+  const parts = [{ key: 'pre', label: 'Pre-processing (CPU)', cls: 'c-g1' }, { key: 'infer', label: 'Network (GPU)', cls: 'c-g3' }, { key: 'post', label: 'Decoding and NMS (CPU)', cls: 'c-g2' }];
+  hBars(F, YOLO.map((m) => yoloAt(m, 640, p)).filter(Boolean).map((r) => ({ ...r, label: MODELS[r.model] })), { parts, fmt: fmt.ms, tick: (v) => `${v}`, labelW: 90, empty: 'Not measured.' });
+  table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Precision', key: 'precision' }, { label: 'Pre', f: (r) => fmt.ms(r.pre) }, { label: 'Network', f: (r) => fmt.ms(r.infer) }, { label: 'Decode+NMS', f: (r) => fmt.ms(r.post) }],
+    DATA.yolo_speed.filter((r) => r.batch === 1 && r.imgsz === 640));
+  // 3. batching
+  F = fig(grid, 'f-yolo-batch', `YOLO26n: frames per second when frames are batched (640, ${p.toUpperCase()})`, 'Several camera streams could share one network call; a single camera cannot.');
+  const bm = DATA.config.yolo.batch_model;
+  const brows = [1, ...DATA.config.yolo.batches].map((b) => yoloAt(bm, 640, p, b)).filter(Boolean);
+  columns(F, brows.map((r) => ({ label: `batch ${r.batch}`, value: r.fps, cls: ent(bm), tip: [{ cls: ent(bm), text: `${fmt.n(r.fps)} frames/s · ${fmt.ms(r.ms)} per frame` }] })), { fmt: fmt.n, xlabel: 'frames per network call' });
+  table(F, [{ label: 'Batch', key: 'batch' }, { label: 'Precision', key: 'precision' }, { label: 'Frames/s', f: (r) => fmt.n(r.fps) }, { label: 'Per frame', f: (r) => fmt.ms(r.ms) }],
+    DATA.yolo_speed.filter((r) => r.model === bm && r.imgsz === 640));
+  // 4. D3 time vs number of questions
+  const qs = DATA.config.d3.question_counts;
+  F = fig(grid, 'f-d3-q', 'D3: time per answer by number of questions', `Yes/no questions about one ${BASE_W}-px frame. Each question is its own sequence; up to ${DATA.config.d3.default_batch} run in one GPU pass${Object.keys(DATA.config.d3.model_batch || {}).length ? ` (${Object.entries(DATA.config.d3.model_batch).map(([m, b]) => `${MODELS[m]}: ${b}, to fit in memory`).join('; ')})` : ''}.`);
+  const ds = D3M.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: qs.map((q) => d3At(m, `q${q}-s${BASE_W}`)).filter(Boolean).map((r) => ({ x: r.n_questions, y: r.ms / 1000, r })) }));
+  lineChart(F, { series: ds, xlog: true, xticks: qs, xfmt: d3.format('d'), xlabel: 'questions in one request', ylabel: 'seconds per answer', yfmt: d3.format('.1f'),
+    tfmt: (pt) => `${fmt.ms(pt.r.ms)} (${fmt.ms(pt.r.ms / pt.r.n_questions)} per question, ${fmt.n(pt.r.tokens)} tokens)`, ttitle: (x) => `${x} question${x > 1 ? 's' : ''}` });
+  table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Questions', key: 'n_questions' }, { label: 'Median', f: (r) => fmt.ms(r.ms) },
+    { label: 'Spread of repeats', f: (r) => `${fmt.ms(r.ms_lo)}–${fmt.ms(r.ms_hi)}` }, { label: 'p95', f: (r) => fmt.ms(r.p95) }, { label: 'Tokens', f: (r) => fmt.n(r.tokens) }],
+    DATA.d3_speed.filter((r) => r.factor === 'questions' && r.kernels === 'fla' && r.batch_size === bsOf(r.model)));
+  // 5. D3 time vs image size
+  const ws = DATA.config.d3.widths;
+  F = fig(grid, 'f-d3-size', 'D3: time per answer by image size', 'The dashboard\'s 6 questions (3 yes/no, 2 multiple choice, 1 score); the frame is scaled to this width.');
+  const dz = D3M.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: ws.map((w) => d3At(m, `dash-s${w}`)).filter(Boolean).map((r) => ({ x: r.size, y: r.ms / 1000, r })) }));
+  lineChart(F, { series: dz, xticks: ws, xfmt: d3.format('d'), xlabel: 'image width (px)', ylabel: 'seconds per answer', yfmt: d3.format('.1f'),
+    tfmt: (pt) => `${fmt.ms(pt.r.ms)} (${pt.r.image.join('×')} px, ${fmt.n(pt.r.tokens)} tokens)`, ttitle: (x) => `${x} px wide` });
+  table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Image', f: (r) => r.image.join('×') }, { label: 'Median', f: (r) => fmt.ms(r.ms) },
+    { label: 'Spread of repeats', f: (r) => `${fmt.ms(r.ms_lo)}–${fmt.ms(r.ms_hi)}` }, { label: 'Tokens', f: (r) => fmt.n(r.tokens) }, { label: 'Memory', f: (r) => fmt.mb(r.mem_mb) }, { label: 'Over-current alarms/s', f: (r) => ocf(r.oc_per_s) }],
+    DATA.d3_speed.filter((r) => r.factor === 'size' && r.kernels === 'fla'));
+  // 6. questions per pass
+  const km = DATA.config.d3.batch_model;
+  F = fig(grid, 'f-d3-batch', `${MODELS[km]}: questions per GPU pass`, `8 yes/no questions about one ${BASE_W}-px frame, run 1, 2, 4 or 8 at a time.`);
+  const bsr = DATA.config.d3.batch_sizes.map((b) => pick(DATA.d3_speed, (r) => r.model === km && r.kernels === 'fla' && r.batch_size === b && r.key === `q8-s${BASE_W}`)).filter(Boolean);
+  columns(F, bsr.map((r) => ({ label: `${r.batch_size} per pass`, value: r.ms / 1000, cls: ent(km), tip: [{ cls: ent(km), text: `${fmt.ms(r.ms)} per answer` }] })), { fmt: (v) => `${d3.format('.2f')(v)} s`, tick: d3.format('.1f') });
+  table(F, [{ label: 'Questions per pass', key: 'batch_size' }, { label: 'Median', f: (r) => fmt.ms(r.ms) }, { label: 'p95', f: (r) => fmt.ms(r.p95) }], bsr);
+  // 7. kernels
+  F = fig(grid, 'f-d3-kernels', `${MODELS[DATA.config.d3.kernel_model]}: with and without the fast kernels`, 'flash-linear-attention Triton kernels for the Gated DeltaNet layers, against the PyTorch reference code.');
+  const kmod = DATA.config.d3.kernel_model;
+  const krows = [];
+  for (const key of [`q1-s${BASE_W}`, DASH, `q8-s${BASE_W}`]) {
+    const a = d3At(kmod, key, 'fla'), b = d3At(kmod, key, 'torch');
+    const name = key.startsWith('dash') ? 'dashboard\'s 6 questions' : `${key.slice(1).split('-')[0]} yes/no question${key.startsWith('q1-') ? '' : 's'}`;
+    if (b) krows.push({ label: `${name}, reference`, value: b.ms / 1000, cls: 'c-g2', dim: true, r: b });
+    if (a) krows.push({ label: `${name}, fast`, value: a.ms / 1000, cls: ent(kmod), r: a });
+  }
+  hBars(F, krows, { fmt: (v) => `${d3.format('.2f')(v)} s`, labelW: 230, empty: 'Not measured.' });
+  legend(F, [{ label: 'fast kernels', cls: ent(kmod) }, { label: 'PyTorch reference', cls: 'c-g2' }]);
+  table(F, [{ label: 'Setting', key: 'label' }, { label: 'Median', f: (r) => fmt.ms(r.r.ms) }, { label: 'Kernels', f: (r) => Object.values(r.r.kernel_report || {}).join(', ') }], krows);
+}
+
+function renderEfficiency() {
+  const grid = document.getElementById('eff-grid'); grid.replaceChildren();
+  const p = STATE.prec;
+  const yrows = YOLO.map((m) => yoloAt(m, 640, p)).filter(Boolean);
+  const drows = D3M.map((m) => d3At(m, DASH)).filter(Boolean);
+  let F = fig(grid, 'f-energy', 'Energy per result', `YOLO: one frame (640, ${p.toUpperCase()}), which answers all 80 classes at once. D3: one answer round to the dashboard's 6 questions. Log scale.`);
+  const er = [...yrows.map((r) => ({ label: `${MODELS[r.model]} · frame`, value: r.energy_j, cls: ent(r.model), tip: [{ cls: ent(r.model), text: `${fmt.j(r.energy_j)} per frame (${fmt.j(r.energy_above_idle_j)} above idle) at ${fmt.w(r.power_w)}` }] })),
+    ...drows.map((r) => ({ label: `${MODELS[r.model]} · answer`, value: r.energy_j, cls: ent(r.model), tip: [{ cls: ent(r.model), text: `${fmt.j(r.energy_j)} per answer round, ${fmt.j(r.energy_per_q_j)} per question, at ${fmt.w(r.power_w)}` }] }))];
+  dotPlot(F, er, { log: true, fmt: fmt.j, tick: fmt.j, labelW: 130, xlabel: 'joules (log scale)' });
+  table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Setting', f: (r) => r.imgsz ? `${r.imgsz} px, ${r.precision}` : `${r.size} px, ${r.n_questions} questions` },
+    { label: 'Power', f: (r) => fmt.w(r.power_w) }, { label: 'Per result', f: (r) => fmt.j(r.energy_j) }, { label: 'Above idle', f: (r) => fmt.j(r.energy_above_idle_j) },
+    { label: 'Per question', f: (r) => fmt.j(r.energy_per_q_j ?? (r.energy_j != null ? r.energy_j / (DATA.classes.length + 1) : null)) },
+    { label: 'GPU load', f: (r) => r.gpu_load == null ? '–' : `${d3.format('.0f')(r.gpu_load)}%` }, { label: 'Peak temp.', f: (r) => r.temp_c == null ? '–' : `${r.temp_c} °C` }],
+    [...yrows, ...drows]);
+  note(F, `Per answered question: a YOLO frame answers the ${DATA.classes.length} presence questions and the people count at once, so its energy per question is a frame's energy divided by ${DATA.classes.length + 1}; for D3 it is a round's energy divided by its 6 questions (table).`);
+  // power trace
+  F = fig(grid, 'f-trace', 'Board power while each model works through the desk clip', 'YOLO26n on every frame it can take; d3-lite answering the dashboard\'s questions over and over. 2-minute replay.');
+  const tr = DATA.replay.traces || {};
+  const idle = Object.values(DATA.blocks).find((b) => b && b.block === 'webcam')?.idle_w ?? Object.values(DATA.blocks)[0]?.idle_w;
+  const series = [];
+  if (tr.yolo) series.push({ key: 'yolo26n', label: 'YOLO26n', cls: ent('yolo26n'), points: tr.yolo.filter((q) => q[0] >= 0).map((q) => ({ x: q[0], y: q[1] / 1000 })) });
+  if (tr.d3) series.push({ key: 'd3-lite', label: 'd3-lite', cls: ent('d3-lite'), points: tr.d3.filter((q) => q[0] >= 0).map((q) => ({ x: q[0], y: q[1] / 1000 })) });
+  const tmax = d3.max(series.flatMap((s) => s.points.map((q) => q.x))) || 1;
+  lineChart(F, { series, noDots: true, xticks: d3.ticks(0, tmax, 6), xfmt: (v) => `${v} s`, xlabel: 'time into the clip', ylabel: 'board input power (W)', yfmt: d3.format('.0f'),
+    refs: idle ? [{ y: idle, label: `idle ${d3.format('.1f')(idle)} W` }] : [], tfmt: (pt) => fmt.w(pt.y), ttitle: (x) => `${d3.format('.1f')(x)} s`, empty: 'The desk-clip runs have not happened yet.' });
+  table(F, [{ label: 'Model', key: 'label' }, { label: 'Mean power', f: (s) => fmt.w(d3.mean(s.points, (q) => q.y)) }, { label: 'Peak', f: (s) => fmt.w(d3.max(s.points, (q) => q.y)) }], series);
+  // memory
+  F = fig(grid, 'f-mem', 'Memory each model takes', `From the ${fmt.mb(DATA.env.mem_total_mb)} the CPU and GPU share: the process after loading and warming up, before any frames are read.`);
+  const mrows = [...YOLO.map((m) => yoloAt(m, 640, p)).filter(Boolean).map((r) => ({ label: MODELS[r.model], value: r.mem_mb, cls: ent(r.model), r })),
+    ...D3M.map((m) => d3At(m, DASH)).filter(Boolean).map((r) => ({ label: MODELS[r.model], value: r.mem_mb, cls: ent(r.model), r }))];
+  hBars(F, mrows, { fmt: fmt.mb, tick: (v) => d3.format('~s')(v * 1e6).replace('M', ' MB').replace('G', ' GB'), labelW: 90 });
+  table(F, [{ label: 'Model', key: 'label' }, { label: 'Process', f: (r) => fmt.mb(r.value) }, { label: 'PyTorch peak (D3)', f: (r) => fmt.mb(r.r.torch_peak_mb) }, { label: 'Load time', f: (r) => fmt.s(r.r.load_s) }], mrows);
+}
+
+function accConfigs() {
+  const vis = STATE.ds === 'coco' ? STATE.vis : 'all';
+  const cs = DATA.accuracy.configs.filter((c) => c.dataset === STATE.ds && c.variant === vis);
+  const order = (c) => (c.family === 'yolo' ? 0 : 10) + [...YOLO, ...D3M].indexOf(c.model) + c.size / 10000;
+  return cs.sort((a, b) => order(a) - order(b));
+}
+
+function sameInputNote() {
+  const same = (DATA.accuracy.same_input || []).filter((d) => d.dataset === STATE.ds);
+  if (!same.length) return '';
+  const big = same[0].label.split(' · ')[1], small = same[0].as.split(' · ')[1];
+  return ` ${same.map((d) => d.label).join(' and ')} ${same.length > 1 ? 'are' : 'is'} not shown: no image here is larger than ${small} px and D3 never ` +
+    `enlarges an image, so at ${big} it saw the same input and gave exactly the answers it gave at ${small}.`;
+}
+
+function renderAccuracy() {
+  const grid = document.getElementById('acc-grid'); grid.replaceChildren();
+  const dsInfo = DATA.datasets[STATE.ds];
+  const vis = STATE.ds === 'coco' ? STATE.vis : 'all';
+  d3.select('#acc-lede').text(
+    `${DATA.classes.length} yes/no questions, one per object (${DATA.classes.map((c) => c.label.toLowerCase()).join(', ')}). YOLO's score for an object is its highest ` +
+    `confidence for that class anywhere in the image; D3's is its probability of "yes". Average precision (AP) measures how well a score ranks the images that ` +
+    `contain the object above those that do not, whatever threshold you would pick: 1 is perfect. ` +
+    (dsInfo ? `${DS_TITLE[STATE.ds]}: ${dsInfo.images} images. ${dsInfo.note || ''}` : 'This dataset was not measured.') +
+    (vis === 'visible' ? ' Clearly visible: an object counts only where one instance covers at least 1% of the image; images where it is only tiny are left out for that object.' : '') +
+    sameInputNote());
+  const cs = accConfigs();
+  // mean AP with CI
+  let F = fig(grid, 'f-map', 'Mean average precision over the ten objects', '95% interval from 1,000 bootstrap resamples of the images.');
+  dotPlot(F, cs.map((c) => ({ label: c.label, value: c.map, lo: c.ci?.[0], hi: c.ci?.[1], cls: ent(c.model),
+    tip: [{ cls: ent(c.model), text: `mean AP ${fmt.p2(c.map)} (95%: ${fmt.p2(c.ci?.[0])}–${fmt.p2(c.ci?.[1])})` }, { text: `mean AUROC ${fmt.p2(c.mauc)} · ${c.images} images` }] })),
+    { domain: [0, 1], fmt: fmt.p2, tick: d3.format('.1f'), labelW: 130, xlabel: 'mean AP', empty: 'No accuracy results for this dataset yet.' });
+  table(F, [{ label: 'Model and image size', key: 'label' }, { label: 'Mean AP', f: (c) => fmt.p2(c.map) }, { label: '95% interval', f: (c) => c.ci ? `${fmt.p2(c.ci[0])}–${fmt.p2(c.ci[1])}` : '–' },
+    { label: 'Mean AUROC', f: (c) => fmt.p2(c.mauc) }, { label: 'Images', key: 'images' }], cs);
+  // per class heatmap
+  F = fig(grid, 'f-ap-class', 'Average precision per object', 'Colour runs from 0.5 or less (faint) to 1 (strong). Hover a cell for AUROC and the best F1 threshold.');
+  const pc = DATA.accuracy.per_class.filter((r) => r.dataset === STATE.ds && r.variant === vis);
+  const cols = cs.map((c) => ({ id: c.id, label: c.label, short: c.label.replace(' · ', '\n') }));
+  heatmap(F, DATA.classes, cols, (r, c) => pick(pc, (x) => x.id === c.id && x.class === r.id)?.ap ?? null,
+    { fmt: fmt.p2, min: 0.5, labelW: 110, top: 46, tip: (r, c) => { const x = pick(pc, (q) => q.id === c.id && q.class === r.id); return x ? [{ text: `AP ${fmt.p2(x.ap)} · AUROC ${fmt.p2(x.auc)}` }, { text: `best F1 ${fmt.p2(x.f1)} at score ${fmt.p2(x.threshold)}` }, { text: `${x.pos} with, ${x.neg} without` }] : [{ text: 'not measured' }]; } });
+  table(F, [{ label: 'Object', f: (r) => r.label }, ...cols.map((c) => ({ label: c.short, f: (r) => fmt.p2(pick(pc, (x) => x.id === c.id && x.class === r.id)?.ap) })),
+    { label: 'Images with / without', f: (r) => { const x = pick(pc, (q) => q.class === r.id); return x ? `${x.pos} / ${x.neg}` : '–'; } }], DATA.classes);
+  F.tv.selectAll('th').text((t) => t.label.replace('\n', ' '));
+  // calibration
+  F = fig(grid, 'f-calib', 'Can a score be read as a probability?', 'Of all answers that gave the object a score near x, the share where it was really there. On the diagonal, "70%" comes true 70% of the time.');
+  const cal = DATA.accuracy.calibration.filter((c) => c.dataset === STATE.ds);
+  const chosen = ['yolo26n', 'd3-lite'].map((m) => cal.filter((c) => c.model === m).sort((a, b) => a.id.localeCompare(b.id))[0]).filter(Boolean);
+  lineChart(F, { series: chosen.map((c) => ({ key: c.id, label: `${c.label} (ECE ${fmt.p2(c.ece)})`, cls: ent(c.model), points: c.bins.map((b) => ({ x: b.pred, y: b.obs, b })) })),
+    xdomain: [0, 1], ymax: 1, xticks: [0, 0.2, 0.4, 0.6, 0.8, 1], xfmt: d3.format('.0%'), yfmt: d3.format('.0%'), diagonal: true, right: 24, noEndLabels: true,
+    xlabel: 'score given', ylabel: 'share really present', tfmt: (pt) => `${d3.format('.0%')(pt.y)} present of ${pt.b.n} answers scored ${d3.format('.0%')(pt.b.lo)}–${d3.format('.0%')(pt.b.hi)}`, ttitle: (x) => `scores near ${d3.format('.0%')(x)}`, empty: 'No results for this dataset yet.' });
+  table(F, [{ label: 'Model', key: 'label' }, { label: 'Expected calibration error', f: (c) => fmt.p2(c.ece) }, ...d3.range(10).map((i) => ({ label: `${i * 10}–${i * 10 + 10}%`, f: (c) => { const b = c.bins.find((q) => Math.round(q.lo * 10) === i); return b ? `${d3.format('.0%')(b.obs)} (${b.n})` : '–'; } }))], cal);
+  note(F, 'ECE: expected calibration error, the average gap between score and reality (0 is perfect). The table lists every model.');
+  // people count
+  F = fig(grid, 'f-count', 'How many people?', 'YOLO counts its person boxes at the dashboard\'s 0.35 threshold; D3 answers a multiple-choice question. Rows: truth; columns: answer; share of each row.');
+  const cnt = DATA.accuracy.counts.filter((c) => c.dataset === STATE.ds);
+  if (!cnt.length) { empty(F, STATE.ds === 'openimages' ? 'Open Images has no people counts.' : 'Not measured for this dataset yet.'); }
+  else {
+    const best = ['yolo', 'd3'].map((f) => cnt.filter((c) => c.family === f).sort((a, b) => b.accuracy - a.accuracy)[0]).filter(Boolean);
+    F.chart.selectAll('*').remove();
+    const wrap = F.chart.append('div').style('display', 'grid').style('grid-template-columns', 'repeat(auto-fill, minmax(min(230px, 100%), 1fr))').style('gap', '12px');
+    const subs = best.map((c) => {
+      const sub = wrap.append('div');
+      sub.append('div').attr('class', 'note').style('margin', '0 0 2px').text(`${c.label}: ${d3.format('.0%')(c.accuracy)} exact, ${d3.format('.0%')(c.within_one)} within one (${c.n} images)`);
+      return { c, chart: sub.append('div') };
+    });
+    for (const { c, chart } of subs) {
+      const holder = { chart, legend: { selectAll: () => ({ remove() {} }) } };
+      const rows = DATA.counts.map((k, i) => ({ id: k, label: `${k} ${k === '1' ? 'person' : 'people'}`, i, total: d3.sum(c.matrix[i]) }));
+      heatmap(holder, rows, DATA.counts.map((k, j) => ({ id: k, label: `answer ${k}`, short: k, j })),
+        (r, col) => r.total ? c.matrix[r.i][col.j] / r.total : null, { fmt: d3.format('.0%'), labelW: 78, top: 24,
+          tip: (r, col) => [{ text: `${c.matrix[r.i][col.j]} of ${r.total} images with ${r.label} answered ${col.id}` }] });
+    }
+    F.legend.selectAll('*').remove();
+  }
+  table(F, [{ label: 'Model', key: 'label' }, { label: 'Exact', f: (c) => fmt.pct(c.accuracy) }, { label: 'Within one', f: (c) => fmt.pct(c.within_one) }, { label: 'Images', key: 'n' }], cnt);
+}
+
+function renderTradeoff() {
+  const grid = document.getElementById('trade-grid'); grid.replaceChildren();
+  const vis = STATE.ds === 'coco' ? STATE.vis : 'all';
+  const F = fig(grid, 'f-trade', `Mean AP on ${DS_TITLE[STATE.ds]} against time per image`, `YOLO: time per frame from the speed runs (${STATE.prec.toUpperCase()}). D3: time to answer the ${DATA.classes.length} object questions and the count question about one image, from the accuracy run.`);
+  const pts = accConfigs().map((c) => {
+    let t = null;
+    if (c.family === 'yolo') t = yoloAt(c.model, c.size, STATE.prec)?.ms;
+    else t = DATA.accuracy_times?.[`${c.dataset}:${c.id}`];
+    return { x: t, y: c.map, label: c.label, cls: ent(c.model), tip: [{ cls: ent(c.model), text: `mean AP ${fmt.p2(c.map)} · ${fmt.ms(t)} per image` }] };
+  });
+  const present = [...YOLO, ...D3M].filter((m) => accConfigs().some((c) => c.model === m));
+  scatter(F, pts, { xlabel: 'time per image (log scale)', ylabel: 'mean AP', legend: present.map((m) => ({ label: MODELS[m], cls: ent(m) })), empty: 'No accuracy results for this dataset yet.' });
+  table(F, [{ label: 'Model', key: 'label' }, { label: 'Time per image', f: (p) => fmt.ms(p.x) }, { label: 'Mean AP', f: (p) => fmt.p2(p.y) }], pts);
+}
+
+function renderDesk() {
+  const tiles = document.getElementById('desk-tiles'); tiles.replaceChildren();
+  const grid = document.getElementById('desk-grid'); grid.replaceChildren();
+  const r = DATA.replay;
+  if (r.yolo_alone) {
+    const a = r.yolo_alone, b = r.yolo_both;
+    tile(tiles, 'YOLO26n frames per second', fmt.n(a.fps), 'fps', `${fmt.n(a.processed)} of ${fmt.n(a.clip_frames)} frames · ${b ? `with d3-lite: ${fmt.n(b.fps)} fps` : 'alone'}`, 'c-yolo26n');
+    tile(tiles, 'YOLO26n camera-to-result', ...split(fmt.ms(a.latency_ms)), `p95 ${fmt.ms(a.latency_p95)}${b ? ` · with d3-lite ${fmt.ms(b.latency_ms)}` : ''}`, 'c-yolo26n');
+  }
+  if (r.d3_alone) {
+    const a = r.d3_alone, b = r.d3_both;
+    tile(tiles, 'd3-lite camera-to-answer', ...split(fmt.ms(a.latency_ms)), `${d3.format('.2f')(a.answers_per_s)} answers/s${b ? ` · with YOLO26n ${fmt.ms(b.latency_ms)}` : ''}`, 'c-d3-lite');
+  }
+  if (r.agreement) tile(tiles, 'Agreement on "person"', fmt.pct(r.agreement.person), '', `on "phone": ${fmt.pct(r.agreement.phone)} (YOLO box above 0.35 vs D3 yes ≥ 50%)`);
+  if (r.yolo_both) {
+    const m = Math.min(r.yolo_both.mem_avail_min_mb ?? Infinity, r.d3_both?.mem_avail_min_mb ?? Infinity);
+    if (Number.isFinite(m)) tile(tiles, 'Memory left with both running', ...split(fmt.mb(m)), `of ${fmt.mb(DATA.env.mem_total_mb)}`);
+  }
+  const tl = r.timeline || {};
+  for (const [name, yi, di, dq] of [['person', 1, 1, 'Is there a person in the image?'], ['phone', 2, 2, 'Is someone holding a phone?']]) {
+    const F = fig(grid, `f-tl-${name}`, name === 'person' ? 'Person in view, through the clip' : 'Phone, through the clip',
+      `YOLO26n: highest ${name === 'person' ? 'person' : 'cell phone'} box confidence per half second (0 when none passes 0.35). d3-lite: probability of yes to "${dq}", at the frame time it looked at.`);
+    const series = [];
+    if (tl.yolo) series.push({ key: 'y', label: 'YOLO26n', cls: ent('yolo26n'), points: tl.yolo.map((q) => ({ x: q[0], y: q[yi] })) });
+    if (tl.d3) series.push({ key: 'd', label: 'd3-lite', cls: ent('d3-lite'), points: tl.d3.filter((q) => q[di] != null).map((q) => ({ x: q[0], y: q[di], lag: q[3] })) });
+    lineChart(F, { series, noDots: true, curve: d3.curveStepAfter, ymax: 1, xdomain: [0, tl.duration || 120], xticks: d3.ticks(0, tl.duration || 120, 8), xfmt: (v) => `${v} s`,
+      yfmt: d3.format('.0%'), ylabel: 'confidence / probability', xlabel: 'time into the clip', height: 200, noEndLabels: true,
+      tfmt: (pt) => d3.format('.0%')(pt.y), ttitle: (x) => { const pr = (tl.prompts || []).filter((q) => q.t <= x).at(-1); return `${d3.format('.1f')(x)} s${pr ? ` · ${pr.text}` : ''}`; }, empty: 'The desk-clip runs have not happened yet.' });
+    // prompt bands
+    const svg = F.chart.select('svg');
+    if (!svg.empty() && tl.prompts) {
+      const W = +svg.attr('viewBox').split(' ')[2];
+      const x = d3.scaleLinear().domain([0, tl.duration || 120]).range([58, W - 92]);
+      const bands = svg.insert('g', ':first-child');
+      tl.prompts.forEach((pp, i) => {
+        const end = tl.prompts[i + 1]?.t ?? tl.duration;
+        if (i % 2 === 0) bands.append('rect').attr('class', 'band').attr('x', x(pp.t)).attr('width', x(end) - x(pp.t)).attr('y', 12).attr('height', 200 - 52);
+      });
+    }
+    table(F, [{ label: 'Prompt', f: (p) => p.text }, { label: 'From', f: (p) => `${p.t} s` },
+      { label: 'YOLO26n (mean)', f: (p, i) => { const end = (tl.prompts.find((q) => q.t > p.t) || {}).t ?? tl.duration; const v = (tl.yolo || []).filter((q) => q[0] >= p.t && q[0] < end).map((q) => q[yi]); return v.length ? d3.format('.0%')(d3.mean(v)) : '–'; } },
+      { label: 'd3-lite (mean)', f: (p) => { const end = (tl.prompts.find((q) => q.t > p.t) || {}).t ?? tl.duration; const v = (tl.d3 || []).filter((q) => q[0] >= p.t && q[0] < end && q[di] != null).map((q) => q[di]); return v.length ? d3.format('.0%')(d3.mean(v)) : '–'; } }], tl.prompts || []);
+    note(F, r.d3_alone ? `Grey bands mark every other prompt of the recording (hover for the prompt). Each d3-lite answer is about a frame ${fmt.ms(r.d3_alone.latency_ms)} older than the moment it arrives.` : '');
+  }
+}
+
+function renderCold() {
+  const grid = document.getElementById('cold-grid'); grid.replaceChildren();
+  const F = fig(grid, 'f-cold', 'Time from start to the first result', 'Python and library imports, loading the model, warming up (D3 compiles and tunes its GPU kernels, as the dashboard\'s worker does), then the first answer.');
+  const V = { 'files-cold': 'files cold', 'files-warm': 'files warm', 'triton-cold': 'files warm, kernels cold' };
+  const rows = [...DATA.coldstart].sort((a, b) => ([...YOLO, ...D3M].indexOf(a.model) - [...YOLO, ...D3M].indexOf(b.model)) || Object.keys(V).indexOf(a.variant) - Object.keys(V).indexOf(b.variant))
+    .map((r) => ({ ...r, label: `${r.label} · ${V[r.variant] || r.variant}`, dim: r.variant !== 'files-cold' }));
+  const parts = [{ key: 'import_s', label: 'imports', cls: 'c-g1' }, { key: 'load_s', label: 'load model', cls: 'c-g2' }, { key: 'warmup_s', label: 'warm-up', cls: 'c-g3' }, { key: 'first_answer_s', label: 'first result', cls: 'c-g4' }];
+  hBars(F, rows, { parts, fmt: fmt.s, vlabel: (r) => fmt.s(r.total_s), labelW: 250, tick: (v) => `${v} s`, empty: 'Not measured yet.' });
+  table(F, [{ label: 'Model and start', key: 'label' }, ...parts.map((p) => ({ label: p.label, f: (r) => fmt.s(r[p.key]) })), { label: 'Total', f: (r) => fmt.s(r.total_s) }, { label: 'Runs', key: 'repeats' }], rows);
+}
+
+function renderPower() {
+  const grid = document.getElementById('power-grid'); grid.replaceChildren();
+  const P = DATA.power;
+  const modes = [...DATA.config.power.modes.map((m) => [m, 'locked']), ['25W', 'dvfs']];
+  const label = ([m, c]) => `${m.replace('MAXN_SUPER', 'MAXN\nSUPER').replace(/^(\d+)W$/, '$1 W')}${c === 'dvfs' ? '\nnormal clocks' : ''}`;
+  const cfgs = [...DATA.config.power.yolo.map(([m, s, p]) => ({ fam: 'yolo', m, s, p })), ...DATA.config.power.d3.map(([m, s]) => ({ fam: 'd3', m, s }))];
+  for (const c of cfgs) {
+    const F = fig(grid, `f-power-${c.m}`, c.fam === 'yolo' ? `${MODELS[c.m]} (${c.s}, ${c.p.toUpperCase()}): time per frame` : `${MODELS[c.m]} (${c.s} px, dashboard's questions): time per answer`, null);
+    const rows = modes.map((md) => {
+      const r = c.fam === 'yolo' ? pick(P.yolo, (x) => x.model === c.m && x.imgsz === c.s && x.precision === c.p && x.power_mode === md[0] && x.clocks === md[1])
+        : pick(P.d3, (x) => x.model === c.m && x.size === c.s && x.power_mode === md[0] && x.clocks === md[1]);
+      return r ? { label: label(md), value: c.fam === 'yolo' ? r.ms : r.ms / 1000, cls: ent(c.m), r, tip: [{ cls: ent(c.m), text: `${fmt.ms(r.ms)} at ${fmt.w(r.power_w)}, ${fmt.j(r.energy_j)} per result` }] } : null;
+    }).filter(Boolean);
+    columns(F, rows, { fmt: c.fam === 'yolo' ? fmt.ms : (v) => `${d3.format('.2f')(v)} s`, tick: c.fam === 'yolo' ? d3.format('~f') : d3.format('.1f'), height: 214 });
+    table(F, [{ label: 'Mode', f: (r) => r.label.replace(/\n/g, ' ') }, { label: 'Time', f: (r) => fmt.ms(r.r.ms) }, { label: 'Power', f: (r) => fmt.w(r.r.power_w) }, { label: 'Energy per result', f: (r) => fmt.j(r.r.energy_j) }, { label: 'GPU clock', f: (r) => r.r.gpu_mhz ? `${d3.format('.0f')(r.r.gpu_mhz)} MHz` : '–' }, { label: 'Over-current alarms/s', f: (r) => ocf(r.r.oc_per_s) }], rows);
+  }
+}
+
+function renderMethod() {
+  const el = d3.select('#method-body'); el.selectAll('*').remove();
+  const e = DATA.env, C = DATA.config;
+  const items = [
+    ['Board', `${e.board || 'Jetson'} · ${fmt.mb(e.mem_total_mb)} shared memory · ${e.l4t || ''}`],
+    ['Software (in Docker)', `Python ${e.python} · PyTorch ${e.torch} · TensorRT ${e.tensorrt} · Transformers ${e.transformers} · Triton ${e.triton} · flash-linear-attention ${e.fla} · OpenCV ${e.opencv} · Ultralytics ${e.ultralytics}`],
+    ['Camera', e.camera ? `${e.camera.camera}, ${e.camera.width}×${e.camera.height} MJPEG, ${e.camera.fps} fps, ${Math.round(e.camera.duration_s)} s clip` : 'no clip'],
+    ['D3 models', Object.entries(e.models || {}).map(([k, v]) => `${k} @ ${String(v.revision).slice(0, 10)} (code ${typeof v.code_vs_lite === 'string' ? v.code_vs_lite : 'differs'} to the reviewed d3-lite)`).join(' · ') + ' · d3-lite from the dashboard'],
+    ['Repeats', `${C.run.repeats} fresh process${C.run.repeats === 1 ? '' : 'es'} per speed setting; ${C.yolo.warmup_frames} warm-up and ${C.yolo.measure_frames} measured frames (YOLO); ${C.d3.warmup_rounds} warm-up and ${C.d3.measure_rounds} measured answers per setting (D3)`],
+    ['Clocks', Object.values(DATA.blocks).filter(Boolean).sort((p, q) => ['main', 'coldstart', 'power', 'webcam'].indexOf(p.block) - ['main', 'coldstart', 'power', 'webcam'].indexOf(q.block) || p.power_mode.localeCompare(q.power_mode) || p.clocks.localeCompare(q.clocks)).map((b) => `${b.block} ${b.power_mode} ${b.clocks}: GPU ${b.clocks_seen?.gpu_min_freq_mhz}–${b.clocks_seen?.gpu_max_freq_mhz} MHz, idle ${fmt.w(b.idle_w)}`).join(' · ')],
+    ['Generated', `${DATA.generated} from ${DATA.jobs_total} job results (run "${DATA.run}")`],
+  ];
+  const dl = el.append('div').attr('class', 'callout').append('dl').attr('class', 'kv');
+  for (const [k, v] of items) { dl.append('dt').text(k); dl.append('dd').text(v); }
+  const notes = [
+    'YOLO26 was trained on COCO; the COCO images here are from its validation split, so unseen but from the same source. D3 has seen none of these datasets as such. That favours YOLO on COCO; Open Images and the desk frames are the fairer test.',
+    'D3 is not a detector: it gives no boxes, and each question costs a pass of the language model. YOLO answers all its classes in one pass but only for the 80 COCO classes; D3 can be asked anything (the dashboard\'s activity, scene and lighting questions have no YOLO equivalent).',
+    'Over-current alarms: the board\'s power monitor raises an alarm when the board draws more current than its limit, and the hardware then slows CPU and GPU for a moment, even with locked clocks. They were logged every 2 s from part-way through the main block (tables: "not logged" before). D3 at locked 25 W clocks triggers them continuously, so its times include that throttling, as sustained use would.',
+    'Images are never enlarged for D3 (the longest side is scaled down to the size given); YOLO letterboxes every image to its fixed input size.',
+    'Energy is the whole board\'s input power, including CPU, memory, camera-free idle draw and the fan; "above idle" subtracts the idle power measured before each block with the same clock settings.',
+    'Memory is the drop in available system memory while the model process loads and warms up; on the Orin the CPU and GPU share it, so this is what the model costs the system.',
+    'PyTorch warns that this GPU (compute capability 8.7) is not in its official build list; it runs the 8.0 kernels, and every D3 result here comes from that build.',
+    'Desk webcam frames: 100 frames of one 2-minute clip of a person working at a desk, labelled by hand. They are close to the real use but few and correlated, so their intervals are wide.',
+  ];
+  for (const why of Object.values(C.d3.excluded || {})) notes.unshift(why);
+  el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text('Read the numbers with these in mind');
+  el.append('ul').selectAll('li').data(notes).join('li').text((d) => d);
+  if (DATA.failures.length) {
+    el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text(`Jobs that failed (${DATA.failures.length})`);
+    el.append('ul').selectAll('li').data(DATA.failures).join('li').text((d) => `${d.id}: ${d.error}`);
+  }
+  el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text('The dashboard\'s D3 questions');
+  el.append('ul').selectAll('li').data(DATA.dashboard_questions).join('li').text((q) => `${q.instructions} (${q.type === 'noul' ? 'yes/no' : q.type}${q.criteria ? ': ' + (Array.isArray(q.criteria) ? q.criteria.join(', ') : Object.values(q.criteria).join(', ')) : ''})`);
+  const ds = Object.entries(DATA.datasets);
+  if (ds.length) {
+    el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text('Images with and without each object');
+    const F = { tv: el.append('details').attr('class', 'tv').attr('open', true) };
+    F.tv.append('summary').text('Table');
+    table(F, [{ label: 'Object', f: (c) => c.label }, ...ds.map(([k, d]) => ({ label: `${DS_TITLE[k]} (${d.images})`, f: (c) => `${d.pos[c.id]} / ${d.neg[c.id]}` })), { label: 'D3 question', f: (c) => c.ask, left: true }], DATA.classes);
+  }
+}
+
+// ------------------------------------------------------------------ filters and rendering
+function seg(id, options, key, onChange) {
+  const el = d3.select(`#${id}`); el.selectAll('*').remove();
+  for (const [v, label, disabled] of options) {
+    el.append('button').attr('type', 'button').text(label).attr('aria-pressed', String(STATE[key] === v)).property('disabled', !!disabled)
+      .on('click', () => { STATE[key] = v; onChange(); });
+  }
+}
+function filters() {
+  seg('flt-prec', [['fp16', 'FP16'], ['fp32', 'FP32']], 'prec', renderAll);
+  const ds = ['coco', 'openimages', 'webcam'].map((k) => [k, DS_TITLE[k], !DATA.accuracy.configs.some((c) => c.dataset === k)]);
+  seg('flt-ds', ds, 'ds', renderAll);
+  seg('flt-vis', [['all', 'all'], ['visible', 'clearly visible', STATE.ds !== 'coco']], 'vis', renderAll);
+}
+function renderAll() {
+  filters();
+  for (const f of [renderSummary, renderAssessment, renderSpeed, renderEfficiency, renderAccuracy, renderTradeoff, renderDesk, renderCold, renderPower, renderMethod]) {
+    try { f(); } catch (err) { console.error(f.name, err); }
+  }
+}
+d3.select('#meta').text(`${DATA.env.board || 'Jetson Orin Nano'} · run "${DATA.run}" · generated ${DATA.generated} · main block at 25 W with locked clocks`);
+if (!DATA.accuracy.configs.some((c) => c.dataset === STATE.ds)) STATE.ds = ['coco', 'openimages', 'webcam'].find((k) => DATA.accuracy.configs.some((c) => c.dataset === k)) || 'coco';
+renderAll();
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(renderAll, 150); });
+// heatmap cells read their colours from the theme: redraw when it changes
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', renderAll);
+const themeWatch = new MutationObserver(renderAll);
+themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+</script>
+</body>
+</html>
