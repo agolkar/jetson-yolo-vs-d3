@@ -70,6 +70,10 @@ def d3_dir(name):
     return os.path.join(CACHE, "models", name)
 
 
+def d1_dir(name):
+    return os.path.join(CACHE, "models", name)
+
+
 def dataset(name):
     """[{id, path, gt: {class: 1|0|None}, visible: {class: 1|0|None}, people: '0'..'3+'|None}] of a prepared set."""
     data = read_json(os.path.join(CACHE, "datasets", f"{name}.json"))
@@ -255,6 +259,11 @@ def temp_max_now():
     temps = [_read(p) for _, p in sensors()["temps"]]
     temps = [t for t in temps if t is not None and t > -40000]
     return max(temps) / 1000.0 if temps else None
+
+
+def mem_total_mb():
+    with open("/proc/meminfo") as m:
+        return int(m.readline().split()[1]) // 1024
 
 
 def mem_available_mb():

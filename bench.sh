@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# YOLO vs D3 benchmark on the Jetson. Every step runs in Docker; all files stay in this folder.
-#   ./bench.sh build             build the images (vision-bench:base, vision-bench:full)
+# YOLO vs D3 vs d1 benchmark on the Jetson. Every step runs in Docker; all files stay in this folder.
+#   ./bench.sh build             build the images (vision-bench:base, vision-bench:full, vision-bench:d1)
 #   ./bench.sh studio [stop]     webcam studio on port 8090: record the desk clip, label frames
 #   ./bench.sh prepare           datasets, models and TensorRT engines (cached in cache/)
 #   ./bench.sh start [smoke]     run the experiments in the background (resumable), then write the report
@@ -8,7 +8,10 @@
 #   ./bench.sh status            progress of a run          ./bench.sh log    follow its log
 #   ./bench.sh stop              stop a run (clocks and power mode are restored)
 #   ./bench.sh report [smoke]    rebuild out/report.html from the results
-#   ./bench.sh shell             a shell in the benchmark container
+#   ./bench.sh shell [d1]        a shell in the benchmark container (or the d1 one)
+#   ./bench.sh probe-d1          load d1-2B once and report its memory and speed, before any run
+# d1's jobs run in vision-bench:d1 (transformers 5.19), the rest in vision-bench:full. Runs resume: with the YOLO and
+# D3 results already there, './bench.sh start' after building the d1 image and './bench.sh prepare d1' runs only d1.
 # Undo everything: sudo sh host/cleanup.sh
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -39,6 +42,14 @@ dock() {  # dock <image> [docker args...] -- <command...>
     "${args[@]}" "vision-bench:$img" "$@"
 }
 gpu() { dock full --device nvidia.com/gpu=all "$@"; }
+gpu_d1() { dock d1 --device nvidia.com/gpu=all "$@"; }
+have_d1() { docker image inspect vision-bench:d1 > /dev/null 2>&1; }
+# block <block> <power> <clocks>: its jobs in each image (d1 only if that image was built)
+block() {
+  gpu -- python src/run.py --run "$run" --block "$1" --power "$2" --clocks "$3" --image full || return 1
+  if have_d1; then gpu_d1 -- python src/run.py --run "$run" --block "$1" --power "$2" --clocks "$3" --image d1 || return 1
+  else log "vision-bench:d1 not built: d1 jobs skipped"; fi
+}
 
 mode_id() { awk -v n="$1" '/< POWER_MODEL ID=/ { if ($0 ~ "NAME=" n " >") { sub(/.*ID=/, ""); sub(/ .*/, ""); print } }' /etc/nvpmodel.conf; }
 set_mode() { sudo -n nvpmodel -m "$(mode_id "$1")" < /dev/null > /dev/null && log "power mode $1"; }
@@ -58,7 +69,7 @@ pause_demo() {
 resume_demo() { [ $demo_was_running = 1 ] && "$DEMO/demo.sh" start > /dev/null && log "dashboard restarted"; }
 
 run_all() {
-  local run=${1:-main}
+  run=${1:-main}
   mkdir -p "results/$run"
   echo $$ > "results/$run/.pid"
   trap 'restore_power; resume_demo; rm -f "results/'"$run"'/.pid"' EXIT
@@ -69,25 +80,29 @@ run_all() {
 
   log "== block main: 25W, clocks locked"
   set_mode 25W && lock_clocks
-  gpu -- python src/run.py --run "$run" --block main --power 25W --clocks locked || return 1
+  block main 25W locked || return 1
 
   log "== block coldstart: file cache dropped before each cold start"
-  for job in $(gpu -- python src/run.py --run "$run" --block coldstart --list); do
-    case "$job" in *-files-cold*) sudo -n sysctl -w vm.drop_caches=3 > /dev/null ;; esac
-    gpu -- python src/run.py --run "$run" --block coldstart --power 25W --clocks locked --only "$job" || return 1
+  for img in full d1; do
+    [ $img = d1 ] && ! have_d1 && continue
+    run_in() { if [ $img = d1 ]; then gpu_d1 "$@"; else gpu "$@"; fi; }
+    for job in $(run_in -- python src/run.py --run "$run" --block coldstart --image $img --list); do
+      case "$job" in *-files-cold*) sudo -n sysctl -w vm.drop_caches=3 > /dev/null ;; esac
+      run_in -- python src/run.py --run "$run" --block coldstart --power 25W --clocks locked --image $img --only "$job" || return 1
+    done
   done
 
   log "== block power: each mode with locked clocks, then 25W with normal clock scaling"
   for m in $(gpu -- python src/run.py --run "$run" --block power --modes); do
     set_mode "$m" && lock_clocks
-    gpu -- python src/run.py --run "$run" --block power --power "$m" --clocks locked || return 1
+    block power "$m" locked || return 1
   done
   set_mode 25W && sudo -n jetson_clocks --restore host/l4t_dfs.conf
-  gpu -- python src/run.py --run "$run" --block power --power 25W --clocks dvfs || return 1
+  block power 25W dvfs || return 1
 
   log "== block webcam: replay of the desk clip, both models at once, accuracy on the labelled frames"
   set_mode 25W && lock_clocks
-  gpu -- python src/run.py --run "$run" --block webcam --power 25W --clocks locked || return 1
+  block webcam 25W locked || return 1
 
   restore_power
   log "== report"
@@ -98,7 +113,8 @@ run_all() {
 main() {
   case "${1:-}" in
     build)
-      (cd docker && docker build -t vision-bench:base --target base . && docker build -t vision-bench:full --target full .) ;;
+      (cd docker && docker build -t vision-bench:base --target base . && docker build -t vision-bench:full --target full . \
+        && docker build -t vision-bench:d1 --target d1 .) ;;
     studio)
       docker rm -f vision-bench-studio > /dev/null 2>&1
       if [ "${2:-}" != stop ]; then
@@ -132,9 +148,12 @@ main() {
     report)
       dock full -- python src/report.py --run "${2:-main}" ;;
     shell)
-      gpu -it -- bash ;;
+      if [ "${2:-}" = d1 ]; then gpu_d1 -it -- bash; else gpu -it -- bash; fi ;;
+    probe-d1)
+      pause_demo; trap 'resume_demo' EXIT
+      gpu_d1 -- python src/d1_probe.py "${2:-d1-2B}" ;;
     *)
-      sed -n '2,13p' "$0"; exit 1 ;;
+      sed -n '2,17p' "$0"; exit 1 ;;
   esac
 }
 main "$@"; exit $?

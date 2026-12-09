@@ -1,8 +1,9 @@
-# YOLO vs D3 benchmark: the one place to change what runs. Every run stores a copy of this file with its results.
+# YOLO vs D3 vs d1 benchmark: the one place to change what runs. Every run stores a copy of this file with its results.
 
 # The everyday objects both models are asked about (order = report order).
 #   coco: COCO category    oi: Open Images labels that mean "present"    oi_absent: labels whose verified absence means
-#   "absent" (default: all of oi)    ask: D3's yes/no question (the YOLO score is its top confidence for the class)
+#   "absent" (default: all of oi)    ask: the yes/no question D3 and d1 answer (the YOLO score is its top confidence
+#   for the class)
 [classes.person]
 label = "Person"
 coco = "person"
@@ -64,7 +65,7 @@ coco = "potted plant"
 oi = ["Houseplant"]
 ask = "Is there a potted plant in the image?"
 
-# How many people: YOLO counts its person boxes at the dashboard threshold, D3 answers a choice question.
+# How many people: YOLO counts its person boxes at the dashboard threshold, D3 and d1 answer a choice question.
 [count]
 ask = "How many people are in the image?"
 choices = { "0" = "No people", "1" = "One person", "2" = "Two people", "3+" = "Three or more people" }
@@ -75,6 +76,7 @@ cool_below_c = 55         # before each measurement, wait until the hottest ther
 cool_max_s = 180          # ... or at most this long
 idle_s = 15               # idle power, measured at the start of each block
 sample_hz = 20            # power, load, clock and temperature sampling
+mem_floor_mb = 200        # a job is stopped (and recorded as out of memory) when free memory falls below this
 
 [yolo]
 models = ["yolo26n", "yolo26s", "yolo26m"]
@@ -104,6 +106,23 @@ kernel_model = "d3-lite"  # with and without the fast Gated DeltaNet kernels (fl
 warmup_rounds = 3
 measure_rounds = 15
 
+# Liquid AI's d1 decision models (LFM Open License v1.0), run through their own model code in transformers 5.19,
+# in their own image (vision-bench:d1): D3's code is pinned to transformers 5.17. The same settings as D3 where they
+# exist; d1 reads all of a frame's questions in one pass, so it has no questions-per-pass setting.
+[d1]
+models = ["d1-2B"]
+hub = "LiquidAI"
+revision = { "d1-2B" = "8d1a2371d74692795ed438fef5c425f2978c80f0" }
+width = 640
+widths = [320, 640, 960, 1280]
+question_counts = [1, 2, 4, 8, 16]
+boxes = "Every person."   # d1 can also draw boxes: the dashboard's questions plus this one, timed at 640
+boxes_max = 8
+compile_model = "d1-2B"   # also measured after model.compile() (torch.compile), at 1, 8 and the dashboard's questions
+excluded = {}             # filled in when a model does not fit (shown in the report)
+warmup_rounds = 3
+measure_rounds = 15
+
 [accuracy]
 seed = 42
 coco_images = 500
@@ -113,19 +132,23 @@ oi_min_each = 25          # verified present and verified absent, per class
 visible_area = 0.01       # "clearly visible": an instance covering at least this share of the image
 yolo = [["yolo26n", 640, "fp16"], ["yolo26s", 640, "fp16"], ["yolo26m", 640, "fp16"]]
 d3 = [["d3-edge", 640], ["d3-edge", 960], ["d3-lite", 640], ["d3-lite", 960]]
+d1 = [["d1-2B", 640], ["d1-2B", 960]]
 
 [webcam]
 seconds = 120
 label_frames = 100
 yolo = ["yolo26n", 640, "fp16"]
 d3 = ["d3-lite", 640]
+d1 = ["d1-2B", 640]
 repeats = 2
 
 [coldstart]
 yolo = [["yolo26n", 640, "fp16"], ["yolo26m", 640, "fp16"]]
 d3 = ["d3-edge", "d3-lite"]
+d1 = ["d1-2B"]
 
 [power]
 modes = ["15W", "25W", "MAXN_SUPER"]   # each with locked clocks, plus 25W with normal clock scaling
 yolo = [["yolo26n", 640, "fp16"], ["yolo26s", 640, "fp16"]]
 d3 = [["d3-lite", 640]]
+d1 = [["d1-2B", 640]]

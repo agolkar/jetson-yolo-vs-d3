@@ -1,12 +1,13 @@
 """Prepare everything the runs need, once, into cache/ (each step skips what is already there).
 
-  python src/prepare.py [all | coco | openimages | webcam | yolo | d3] ...
+  python src/prepare.py [all | coco | openimages | webcam | yolo | d3 | d1] ...
 
 coco        a seeded sample of COCO val2017 with at least N images per class, and its answer key
 openimages  a seeded sample of Open Images V7 validation images with human-verified present/absent labels
 webcam      the labelled frames of the desk clip (from the studio) as a dataset
 yolo        YOLO26 n/s/m exported to ONNX (FP32, FP16) and built into TensorRT engines for every size and batch
 d3          d3-edge and d3-nano from the Hugging Face Hub; their code is compared with the reviewed d3-lite code
+d1          Liquid AI's d1 models from the Hub at the revision bench.toml pins; a hash of each code file is recorded
 """
 import csv
 import hashlib
@@ -22,7 +23,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import CACHE, CFG, CLASSES, DEMO_MODELS, atomic_json, d3_dir, read_json, yolo_dir, yolo_engine, yolo_name  # noqa: E402
+from common import CACHE, CFG, CLASSES, DEMO_MODELS, atomic_json, d1_dir, d3_dir, read_json, yolo_dir, yolo_engine, yolo_name  # noqa: E402
 
 ACC = CFG["accuracy"]
 UA = {"User-Agent": "vision-bench/1.0"}
@@ -371,12 +372,34 @@ def d3():
     atomic_json(os.path.join(CACHE, "models", "d3-code.json"), report, indent=1)
 
 
-STEPS = {"coco": coco, "openimages": openimages, "webcam": webcam, "yolo": yolo, "d3": d3}
+def d1():
+    """d1 models at the pinned revision. Their code runs in process (trust_remote_code): the sha256 of every code
+    file is recorded in d1-code.json, so a run shows exactly which code it ran."""
+    from huggingface_hub import snapshot_download
+
+    report = read_json(os.path.join(CACHE, "models", "d1-code.json"), {})
+    for name in CFG["d1"]["models"]:
+        dest, rev = d1_dir(name), CFG["d1"]["revision"][name]
+        done = os.path.join(dest, ".complete")
+        if not (os.path.exists(done) and open(done).read().strip() == rev):
+            repo = f"{CFG['d1']['hub']}/{name}"
+            log(f"d1: downloading {repo} @ {rev[:10]}")
+            snapshot_download(repo, revision=rev, local_dir=dest,
+                              ignore_patterns=["assets/*", ".eval_results/*", "*.png", "*.webp", "*.mp4"])
+            with open(done, "w") as f:
+                f.write(rev)
+        code = {fn: sha256(os.path.join(dest, fn)) for fn in sorted(os.listdir(dest)) if fn.endswith(".py")}
+        report[name] = {"revision": rev, "code_files": len(code), "code_sha256": code}
+        log(f"d1: {name} @ {rev[:10]}, {len(code)} code files hashed")
+    atomic_json(os.path.join(CACHE, "models", "d1-code.json"), report, indent=1)
+
+
+STEPS = {"coco": coco, "openimages": openimages, "webcam": webcam, "yolo": yolo, "d3": d3, "d1": d1}
 
 if __name__ == "__main__":
     steps = sys.argv[1:] or ["all"]
     if "all" in steps:
-        steps = ["d3", "coco", "openimages", "webcam", "yolo"]
+        steps = ["d3", "d1", "coco", "openimages", "webcam", "yolo"]
     for s in steps:
         STEPS[s]()
     log("prepare: done", " ".join(steps))

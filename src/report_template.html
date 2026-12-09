@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>YOLO vs D3 on Jetson Orin Nano</title>
-<meta name="claude:search" content="A benchmark report comparing YOLO26 object detection with D3 image question answering on an NVIDIA Jetson Orin Nano. Line, bar, dot and heatmap charts cover speed, energy, memory, accuracy on COCO, Open Images and webcam frames, start-up time and power modes, with filters for precision and dataset and a table view under every chart.">
+<title>YOLO vs D3 and d1 on Jetson Orin Nano</title>
+<meta name="claude:search" content="A benchmark report comparing YOLO26 object detection with D3 and Liquid AI d1 image question answering on an NVIDIA Jetson Orin Nano. Line, bar, dot and heatmap charts cover speed, energy, memory, accuracy on COCO, Open Images and webcam frames, start-up time and power modes, with filters for precision and dataset and a table view under every chart.">
 <link rel="icon" href="data:,">
 <style>
   .viz-root {
@@ -14,6 +14,7 @@
     /* model identity: hue = family, step = size (validated ordinal ramps; smallest = slot color) */
     --yolo26n: #257de0; --yolo26s: #1757ac; --yolo26m: #0e3d7e;
     --d3-edge: #f47230; --d3-lite: #b9500f; --d3-nano: #7a3208;
+    --d1-2B: #00b894;
     /* ordered stages: neutral ramp */
     --g1: #b3b3b3; --g2: #8c8c8c; --g3: #666666; --g4: #404040;
     /* sequential (blue 100 -> 700) */
@@ -26,6 +27,7 @@
       --border: rgba(255, 255, 255, .10); --chip: #262626;
       --yolo26n: #338ced; --yolo26s: #1f69c6; --yolo26m: #1757ac;
       --d3-edge: #e76624; --d3-lite: #c2541b; --d3-nano: #9c4012;
+      --d1-2B: #00a888;
       --g1: #4d4d4d; --g2: #6e6e6e; --g3: #949494; --g4: #c4c4c4;
       --q0: #1d2733; --q1: #0e3d7e; --q2: #1757ac; --q3: #2370cd; --q4: #338ced; --q5: #84b9f3; --q6: #cce3fd;
     }
@@ -36,6 +38,7 @@
       --border: rgba(255, 255, 255, .10); --chip: #262626;
       --yolo26n: #338ced; --yolo26s: #1f69c6; --yolo26m: #1757ac;
       --d3-edge: #e76624; --d3-lite: #c2541b; --d3-nano: #9c4012;
+      --d1-2B: #00a888;
       --g1: #4d4d4d; --g2: #6e6e6e; --g3: #949494; --g4: #c4c4c4;
       --q0: #1d2733; --q1: #0e3d7e; --q2: #1757ac; --q3: #2370cd; --q4: #338ced; --q5: #84b9f3; --q6: #cce3fd;
   }
@@ -119,6 +122,7 @@
   .band { fill: var(--grid); opacity: .45; }
   .c-yolo26n { --c: var(--yolo26n); } .c-yolo26s { --c: var(--yolo26s); } .c-yolo26m { --c: var(--yolo26m); }
   .c-d3-edge { --c: var(--d3-edge); } .c-d3-lite { --c: var(--d3-lite); } .c-d3-nano { --c: var(--d3-nano); }
+  .c-d1-2B { --c: var(--d1-2B); }
   .c-g1 { --c: var(--g1); } .c-g2 { --c: var(--g2); } .c-g3 { --c: var(--g3); } .c-g4 { --c: var(--g4); }
   .mark { fill: var(--c); }
   .line { fill: none; stroke: var(--c); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
@@ -133,7 +137,7 @@
 </head>
 <body class="viz-root">
 <header class="top">
-  <h1>YOLO vs D3 on a Jetson Orin Nano</h1>
+  <h1>YOLO vs D3 and d1 on a Jetson Orin Nano</h1>
   <p class="meta" id="meta"></p>
 </header>
 <div class="filters" role="region" aria-label="Filters for every chart below">
@@ -144,7 +148,7 @@
   </div>
 </div>
 <nav class="toc" aria-label="Sections">
-  <a href="#summary">Summary</a><a href="#d3-vs-yolo">What D3 adds</a><a href="#speed">Speed</a><a href="#efficiency">Energy and memory</a><a href="#accuracy">Accuracy</a>
+  <a href="#summary">Summary</a><a href="#d3-vs-yolo">What D3 and d1 add</a><a href="#speed">Speed</a><a href="#efficiency">Energy and memory</a><a href="#accuracy">Accuracy</a>
   <a href="#tradeoff">Trade-off</a><a href="#desk">At a desk</a><a href="#coldstart">Start-up</a><a href="#power">Power modes</a>
   <a href="#method">Method</a>
 </nav>
@@ -152,23 +156,25 @@
   <section id="summary">
     <h2>Summary</h2>
     <p class="lede">Two kinds of model on one 8 GB Jetson. YOLO26 draws boxes around 80 kinds of object in every frame.
-      D3 (Decision 3.0, from the vLLM Semantic Router project) answers typed questions about an image with probabilities:
-      yes/no, multiple choice, or a score. They are compared on the questions both can answer (is there a person, a phone,
-      a cup…? how many people?) and on what each costs in time, energy and memory.</p>
+      D3 (Decision 3.0, from the vLLM Semantic Router project) and d1 (from Liquid AI) answer typed questions about an image
+      with probabilities: yes/no, multiple choice, or a score; d1 can also draw boxes around what a question names. They are
+      compared on the questions all of them can answer (is there a person, a phone, a cup…? how many people?) and on what
+      each costs in time, energy and memory.</p>
     <div class="tiles" id="tiles"></div>
     <div class="callout"><h3>What the numbers say</h3><ul class="findings" id="findings"></ul></div>
   </section>
 
   <section id="d3-vs-yolo">
-    <h2>What D3 can do that YOLO can't</h2>
+    <h2 id="assess-h">What D3 can do that YOLO can't</h2>
     <p class="lede">YOLO answers one fixed question very fast: where are the objects of its 80 COCO classes in this image?
       D3 answers a question you write, and gives a probability for each possible answer. That gives it abilities YOLO lacks,
       at a cost in speed, energy and memory. The numbers below are from this run.</p>
     <div class="grid2">
-      <div class="callout"><h3>Only D3</h3><ol class="findings" id="d3-only"></ol></div>
+      <div class="callout"><h3 id="only-h">Only D3</h3><ol class="findings" id="d3-only"></ol></div>
       <div class="callout"><h3>What it costs, and what YOLO still does better</h3><ul class="findings" id="d3-cost"></ul></div>
     </div>
     <div class="callout" style="margin-top:16px"><h3>Use them together</h3><p id="d3-together" style="margin:0;max-width:980px"></p></div>
+    <div class="callout" style="margin-top:16px" id="d1-box" hidden><h3>d1-2B, Liquid AI's model for the same questions</h3><ul class="findings" id="d1-vs"></ul></div>
   </section>
 
   <section id="speed">
@@ -186,7 +192,7 @@
   </section>
 
   <section id="accuracy">
-    <h2>Accuracy on the questions both can answer</h2>
+    <h2>Accuracy on the shared questions</h2>
     <p class="lede" id="acc-lede"></p>
     <div class="grid2" id="acc-grid"></div>
   </section>
@@ -209,7 +215,7 @@
   <section id="coldstart">
     <h2>Start-up</h2>
     <p class="lede">From starting the process to the first result. <b>Files cold</b>: the operating system's file cache was emptied
-      first, as after a reboot. <b>Kernels cold</b> (D3): the compiled GPU kernel cache was empty too, as on the very first start.</p>
+      first, as after a reboot. <b>Kernels cold</b> (D3, d1): the compiled GPU kernel cache was empty too, as on the very first start.</p>
     <div id="cold-grid"></div>
   </section>
 
@@ -229,8 +235,11 @@
 <script>
 "use strict";
 const DATA = __DATA__;
-const MODELS = { yolo26n: 'YOLO26n', yolo26s: 'YOLO26s', yolo26m: 'YOLO26m', 'd3-edge': 'd3-edge', 'd3-lite': 'd3-lite', 'd3-nano': 'd3-nano' };
-const YOLO = ['yolo26n', 'yolo26s', 'yolo26m'], D3M = ['d3-edge', 'd3-lite', 'd3-nano'];
+const MODELS = { yolo26n: 'YOLO26n', yolo26s: 'YOLO26s', yolo26m: 'YOLO26m', 'd3-edge': 'd3-edge', 'd3-lite': 'd3-lite', 'd3-nano': 'd3-nano', 'd1-2B': 'd1-2B' };
+const YOLO = ['yolo26n', 'yolo26s', 'yolo26m'], D3M = ['d3-edge', 'd3-lite', 'd3-nano'], D1M = ['d1-2B'];
+const QAM = [...D3M, ...D1M], ALL = [...YOLO, ...QAM];  // question models; every model in display order
+DATA.d1_speed = DATA.d1_speed || [];
+DATA.power.d1 = DATA.power.d1 || [];
 const DS_TITLE = { coco: 'COCO', openimages: 'Open Images', webcam: 'Desk webcam' };
 const STATE = { prec: 'fp16', ds: 'coco', vis: 'all' };
 const fmt = {
@@ -548,6 +557,9 @@ const pick = (arr, f) => (arr || []).find(f);
 function yoloAt(model, size, prec, batch = 1) { return pick(DATA.yolo_speed, (r) => r.model === model && r.imgsz === size && r.precision === prec && r.batch === batch); }
 const bsOf = (model) => DATA.config.d3.model_batch?.[model] ?? DATA.config.d3.default_batch;
 function d3At(model, key, kernels = 'fla', bs = bsOf(model)) { return pick(DATA.d3_speed, (r) => r.model === model && r.key === key && r.kernels === kernels && r.batch_size === bs); }
+function d1At(model, key, kernels = 'eager') { return pick(DATA.d1_speed, (r) => r.model === model && r.key === key && r.kernels === kernels); }
+function qaAt(model, key) { return D1M.includes(model) ? d1At(model, key) : d3At(model, key); }
+const HAS_D1 = DATA.d1_speed.length > 0 || DATA.accuracy.configs.some((c) => c.family === 'd1');
 const BASE_W = DATA.config.d3.width;
 const DASH = `dash-s${BASE_W}`;
 function tile(parent, label, value, unit, detail, cls) {
@@ -571,6 +583,8 @@ function renderSummary() {
   tile(el, `YOLO26n, one frame (640, ${p.toUpperCase()})`, v, u, yn ? `${fmt.n(yn.fps)} frames/s · p95 ${fmt.ms(yn.p95)}` : 'not measured', 'c-yolo26n');
   [v, u] = split(fmt.ms(dl?.ms));
   tile(el, `d3-lite, the dashboard's ${dl?.n_questions ?? 6} questions`, v, u, dl ? `${fmt.ms(dl.ms / dl.n_questions)} per question · ${fmt.n(dl.tokens)} tokens` : 'not measured', 'c-d3-lite');
+  const d1 = d1At('d1-2B', DASH);
+  if (d1) { [v, u] = split(fmt.ms(d1.ms)); tile(el, `d1-2B, the same ${d1.n_questions} questions`, v, u, `${fmt.ms(d1.ms / d1.n_questions)} per question · ${fmt.n(d1.tokens)} tokens · ${fmt.j(d1.energy_j)}`, 'c-d1-2B'); }
   [v, u] = split(fmt.j(yn?.energy_j));
   tile(el, 'Energy per YOLO26n frame', v, u, dl ? `d3-lite: ${fmt.j(dl.energy_j)} per answer round` : '', 'c-yolo26n');
   const da = DATA.replay.d3_alone, db = DATA.replay.d3_both;
@@ -624,8 +638,9 @@ function renderAssessment() {
     yn && dl && yn.energy_j && dl.energy_j ? `<b>Energy:</b> ${fmt.j(dl.energy_j)} per answer round against ${fmt.j(yn.energy_j)} per frame, about ${x(dl.energy_j, yn.energy_j)} as much.` : null,
     yn && dl && yn.mem_mb && dl.mem_mb ? `<b>Memory:</b> ${fmt.mb(dl.mem_mb)} against ${fmt.mb(yn.mem_mb)}, about ${x(dl.mem_mb, yn.mem_mb)} as much, of the ${fmt.mb(DATA.env.mem_total_mb)} the board has; ` +
       (DATA.config.d3.excluded?.['d3-nano'] ? `the 2.2-billion-parameter d3-nano does not fit at all.` : '') : null,
-    `<b>No boxes:</b> D3 says whether something is there, not where; no positions, no tracking.`,
-    cy && cd ? `<b>Counting:</b> on COCO's people counts YOLO is slightly better: ${fmt.pct(cy.accuracy)} exact (${cy.label}) against ${fmt.pct(cd.accuracy)} (${cd.label}).` : null,
+    `<b>No boxes:</b> D3 says whether something is there, not where; no positions, no tracking${HAS_D1 ? '. d1 can draw boxes (below), though not at YOLO\'s frame rate' : ''}.`,
+    cy && cd ? `<b>Counting:</b> on COCO's people counts ${Math.abs(cy.accuracy - cd.accuracy) < 0.005 ? 'the two are level' : `${cy.accuracy > cd.accuracy ? 'YOLO' : 'D3'} is ${Math.abs(cy.accuracy - cd.accuracy) <= 0.05 ? 'slightly ' : ''}better`}: ` +
+      `${fmt.pct(cy.accuracy)} exact (${cy.label}) against ${fmt.pct(cd.accuracy)} (${cd.label}).` : null,
   ].filter(Boolean);
   d3.select('#d3-cost').selectAll('li').data(cost).join('li').html((t) => t);
   const yb = r.yolo_both, ya = r.yolo_alone, da = r.d3_alone, db = r.d3_both;
@@ -634,6 +649,30 @@ function renderAssessment() {
     `(what the person is doing, whether they hold the phone, the light) about once a second.` +
     (yb && ya && da && db ? ` Both fit on the board at once: on the desk clip YOLO26n stayed at ${fmt.n(yb.fps)} frames/s (camera to result ` +
       `${fmt.ms(ya.latency_ms)} alone, ${fmt.ms(yb.latency_ms)} with D3), and d3-lite's answers took ${fmt.ms(db.latency_ms)} instead of ${fmt.ms(da.latency_ms)}.` : ''));
+  // d1 against D3
+  d3.select('#only-h').text(HAS_D1 ? 'Only D3 and d1 (the figures are for D3)' : 'Only D3');
+  d3.select('#assess-h').text(HAS_D1 ? 'What D3 and d1 can do that YOLO can\'t' : 'What D3 can do that YOLO can\'t');
+  const d1 = d1At('d1-2B', DASH), q1 = d1At('d1-2B', `q1-s${BASE_W}`), q16 = d1At('d1-2B', `q16-s${BASE_W}`);
+  const bx = d1At('d1-2B', `dashbox-s${BASE_W}`), cm = d1At('d1-2B', DASH, 'compile');
+  const a1 = cfg('coco', 'd1'), a3 = cfg('coco', 'd3'), o1 = cfg('openimages', 'd1'), o3 = cfg('openimages', 'd3');
+  const c1 = cnt('d1'), w1 = r.yolo_with_d1, d1a = r.d1_alone, d1b = r.d1_both;
+  const vs = [
+    d1 && dl ? `<b>Time:</b> ${fmt.ms(d1.ms)} for the dashboard's ${d1.n_questions} questions, against ${fmt.ms(dl.ms)} for d3-lite. ` +
+      `d1 reads a frame and all its questions in one pass; D3 runs each question as its own sequence.` : null,
+    q1 && q16 ? `<b>More questions:</b> 16 yes/no questions take ${fmt.ms(q16.ms)}, one takes ${fmt.ms(q1.ms)}.` : null,
+    d1 && dl && d1.energy_j && dl.energy_j ? `<b>Energy:</b> ${fmt.j(d1.energy_j)} per answer round, against ${fmt.j(dl.energy_j)} for d3-lite.` : null,
+    d1 && dl && d1.mem_mb && dl.mem_mb ? `<b>Memory:</b> ${fmt.mb(d1.mem_mb)}, against ${fmt.mb(dl.mem_mb)} for d3-lite, of the ${fmt.mb(DATA.env.mem_total_mb)} the board has.` : null,
+    a1 && a3 ? `<b>Accuracy:</b> mean AP on COCO ${fmt.p2(a1.map)} (${a1.label}) against ${fmt.p2(a3.map)} (${a3.label})` +
+      (o1 && o3 ? `; on Open Images ${fmt.p2(o1.map)} against ${fmt.p2(o3.map)}` : '') + (c1 ? `; people counted exactly in ${fmt.pct(c1.accuracy)} of COCO images (${c1.label})` : '') + '.' : null,
+    d1 && bx ? `<b>Boxes:</b> d1 can also say where. A boxes question ("${esc(DATA.config.d1?.boxes ?? '')}") added to the dashboard's questions ` +
+      `takes the answer from ${fmt.ms(d1.ms)} to ${fmt.ms(bx.ms)}; YOLO26n boxes all 80 classes in ${fmt.ms(yn?.ms)}.` : null,
+    d1 && cm ? `<b>torch.compile:</b> ${fmt.ms(cm.ms)} instead of ${fmt.ms(d1.ms)} for the dashboard's questions, after ${fmt.s(cm.warmup_s)} of compiling and warming up.` : null,
+    d1a && d1b && w1 ? `<b>Next to YOLO:</b> on the desk clip YOLO26n ran at ${fmt.n(w1.fps)} frames/s with d1-2B beside it, and d1-2B's answers took ` +
+      `${fmt.ms(d1b.latency_ms)} instead of ${fmt.ms(d1a.latency_ms)}.` : null,
+    `<b>Licence:</b> d1 is under the LFM Open License v1.0, which licenses commercial use only to organisations with less than US$10 million annual revenue; D3 is under Apache-2.0.`,
+  ].filter(Boolean);
+  d3.select('#d1-box').attr('hidden', HAS_D1 ? null : true);
+  d3.select('#d1-vs').selectAll('li').data(HAS_D1 ? vs : []).join('li').html((t) => t);
 }
 
 function renderSpeed() {
@@ -668,22 +707,23 @@ function renderSpeed() {
     DATA.yolo_speed.filter((r) => r.model === bm && r.imgsz === 640));
   // 4. D3 time vs number of questions
   const qs = DATA.config.d3.question_counts;
-  F = fig(grid, 'f-d3-q', 'D3: time per answer by number of questions', `Yes/no questions about one ${BASE_W}-px frame. Each question is its own sequence; up to ${DATA.config.d3.default_batch} run in one GPU pass${Object.keys(DATA.config.d3.model_batch || {}).length ? ` (${Object.entries(DATA.config.d3.model_batch).map(([m, b]) => `${MODELS[m]}: ${b}, to fit in memory`).join('; ')})` : ''}.`);
-  const ds = D3M.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: qs.map((q) => d3At(m, `q${q}-s${BASE_W}`)).filter(Boolean).map((r) => ({ x: r.n_questions, y: r.ms / 1000, r })) }));
+  F = fig(grid, 'f-d3-q', `${HAS_D1 ? 'D3 and d1' : 'D3'}: time per answer by number of questions`, `Yes/no questions about one ${BASE_W}-px frame. ${HAS_D1 ? 'd1 reads them all in one pass. In D3 e' : 'E'}ach question is its own sequence; up to ${DATA.config.d3.default_batch} run in one GPU pass${Object.keys(DATA.config.d3.model_batch || {}).length ? ` (${Object.entries(DATA.config.d3.model_batch).map(([m, b]) => `${MODELS[m]}: ${b}, to fit in memory`).join('; ')})` : ''}.`);
+  const ds = QAM.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: qs.map((q) => qaAt(m, `q${q}-s${BASE_W}`)).filter(Boolean).map((r) => ({ x: r.n_questions, y: r.ms / 1000, r })) }));
   lineChart(F, { series: ds, xlog: true, xticks: qs, xfmt: d3.format('d'), xlabel: 'questions in one request', ylabel: 'seconds per answer', yfmt: d3.format('.1f'),
     tfmt: (pt) => `${fmt.ms(pt.r.ms)} (${fmt.ms(pt.r.ms / pt.r.n_questions)} per question, ${fmt.n(pt.r.tokens)} tokens)`, ttitle: (x) => `${x} question${x > 1 ? 's' : ''}` });
   table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Questions', key: 'n_questions' }, { label: 'Median', f: (r) => fmt.ms(r.ms) },
     { label: 'Spread of repeats', f: (r) => `${fmt.ms(r.ms_lo)}–${fmt.ms(r.ms_hi)}` }, { label: 'p95', f: (r) => fmt.ms(r.p95) }, { label: 'Tokens', f: (r) => fmt.n(r.tokens) }],
-    DATA.d3_speed.filter((r) => r.factor === 'questions' && r.kernels === 'fla' && r.batch_size === bsOf(r.model)));
+    [...DATA.d3_speed.filter((r) => r.factor === 'questions' && r.kernels === 'fla' && r.batch_size === bsOf(r.model)),
+      ...DATA.d1_speed.filter((r) => r.factor === 'questions' && r.kernels === 'eager')]);
   // 5. D3 time vs image size
   const ws = DATA.config.d3.widths;
-  F = fig(grid, 'f-d3-size', 'D3: time per answer by image size', 'The dashboard\'s 6 questions (3 yes/no, 2 multiple choice, 1 score); the frame is scaled to this width.');
-  const dz = D3M.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: ws.map((w) => d3At(m, `dash-s${w}`)).filter(Boolean).map((r) => ({ x: r.size, y: r.ms / 1000, r })) }));
+  F = fig(grid, 'f-d3-size', `${HAS_D1 ? 'D3 and d1' : 'D3'}: time per answer by image size`, 'The dashboard\'s 6 questions (3 yes/no, 2 multiple choice, 1 score); the frame is scaled to this width.');
+  const dz = QAM.map((m) => ({ key: m, label: MODELS[m], cls: ent(m), points: ws.map((w) => qaAt(m, `dash-s${w}`)).filter(Boolean).map((r) => ({ x: r.size, y: r.ms / 1000, r })) }));
   lineChart(F, { series: dz, xticks: ws, xfmt: d3.format('d'), xlabel: 'image width (px)', ylabel: 'seconds per answer', yfmt: d3.format('.1f'),
     tfmt: (pt) => `${fmt.ms(pt.r.ms)} (${pt.r.image.join('×')} px, ${fmt.n(pt.r.tokens)} tokens)`, ttitle: (x) => `${x} px wide` });
   table(F, [{ label: 'Model', f: (r) => MODELS[r.model] }, { label: 'Image', f: (r) => r.image.join('×') }, { label: 'Median', f: (r) => fmt.ms(r.ms) },
     { label: 'Spread of repeats', f: (r) => `${fmt.ms(r.ms_lo)}–${fmt.ms(r.ms_hi)}` }, { label: 'Tokens', f: (r) => fmt.n(r.tokens) }, { label: 'Memory', f: (r) => fmt.mb(r.mem_mb) }, { label: 'Over-current alarms/s', f: (r) => ocf(r.oc_per_s) }],
-    DATA.d3_speed.filter((r) => r.factor === 'size' && r.kernels === 'fla'));
+    [...DATA.d3_speed.filter((r) => r.factor === 'size' && r.kernels === 'fla'), ...DATA.d1_speed.filter((r) => r.factor === 'size' && r.kernels === 'eager')]);
   // 6. questions per pass
   const km = DATA.config.d3.batch_model;
   F = fig(grid, 'f-d3-batch', `${MODELS[km]}: questions per GPU pass`, `8 yes/no questions about one ${BASE_W}-px frame, run 1, 2, 4 or 8 at a time.`);
@@ -703,14 +743,29 @@ function renderSpeed() {
   hBars(F, krows, { fmt: (v) => `${d3.format('.2f')(v)} s`, labelW: 230, empty: 'Not measured.' });
   legend(F, [{ label: 'fast kernels', cls: ent(kmod) }, { label: 'PyTorch reference', cls: 'c-g2' }]);
   table(F, [{ label: 'Setting', key: 'label' }, { label: 'Median', f: (r) => fmt.ms(r.r.ms) }, { label: 'Kernels', f: (r) => Object.values(r.r.kernel_report || {}).join(', ') }], krows);
+  // 8. d1: compiled, and with boxes
+  if (!HAS_D1) return;
+  F = fig(grid, 'f-d1-opts', 'd1-2B: compiled, and with boxes', `Eager PyTorch (as everywhere else in this report) against model.compile(), and the dashboard's questions with a boxes question added ("${DATA.config.d1?.boxes ?? ''}"). ${BASE_W}-px frames.`);
+  const orows = [];
+  for (const [key, name] of [[`q1-s${BASE_W}`, '1 yes/no question'], [`q8-s${BASE_W}`, '8 yes/no questions'], [DASH, 'dashboard\'s questions']]) {
+    const a = d1At('d1-2B', key), b = d1At('d1-2B', key, 'compile');
+    if (a) orows.push({ label: `${name}, eager`, value: a.ms / 1000, cls: ent('d1-2B'), r: a });
+    if (b) orows.push({ label: `${name}, compiled`, value: b.ms / 1000, cls: 'c-g3', dim: true, r: b });
+  }
+  const bxr = d1At('d1-2B', `dashbox-s${BASE_W}`);
+  if (bxr) orows.push({ label: 'dashboard\'s + boxes, eager', value: bxr.ms / 1000, cls: ent('d1-2B'), r: bxr });
+  hBars(F, orows, { fmt: (v) => `${d3.format('.2f')(v)} s`, labelW: 230, empty: 'Not measured.' });
+  legend(F, [{ label: 'eager', cls: ent('d1-2B') }, { label: 'torch.compile', cls: 'c-g3' }]);
+  table(F, [{ label: 'Setting', key: 'label' }, { label: 'Median', f: (r) => fmt.ms(r.r.ms) }, { label: 'p95', f: (r) => fmt.ms(r.r.p95) }, { label: 'Tokens', f: (r) => fmt.n(r.r.tokens) },
+    { label: 'Warm-up (with compiling)', f: (r) => fmt.s(r.r.warmup_s) }, { label: 'Boxes found (median)', f: (r) => r.r.boxes == null ? '–' : fmt.n(r.r.boxes) }], orows);
 }
 
 function renderEfficiency() {
   const grid = document.getElementById('eff-grid'); grid.replaceChildren();
   const p = STATE.prec;
   const yrows = YOLO.map((m) => yoloAt(m, 640, p)).filter(Boolean);
-  const drows = D3M.map((m) => d3At(m, DASH)).filter(Boolean);
-  let F = fig(grid, 'f-energy', 'Energy per result', `YOLO: one frame (640, ${p.toUpperCase()}), which answers all 80 classes at once. D3: one answer round to the dashboard's 6 questions. Log scale.`);
+  const drows = QAM.map((m) => qaAt(m, DASH)).filter(Boolean);
+  let F = fig(grid, 'f-energy', 'Energy per result', `YOLO: one frame (640, ${p.toUpperCase()}), which answers all 80 classes at once. ${HAS_D1 ? 'D3 and d1' : 'D3'}: one answer round to the dashboard's 6 questions. Log scale.`);
   const er = [...yrows.map((r) => ({ label: `${MODELS[r.model]} · frame`, value: r.energy_j, cls: ent(r.model), tip: [{ cls: ent(r.model), text: `${fmt.j(r.energy_j)} per frame (${fmt.j(r.energy_above_idle_j)} above idle) at ${fmt.w(r.power_w)}` }] })),
     ...drows.map((r) => ({ label: `${MODELS[r.model]} · answer`, value: r.energy_j, cls: ent(r.model), tip: [{ cls: ent(r.model), text: `${fmt.j(r.energy_j)} per answer round, ${fmt.j(r.energy_per_q_j)} per question, at ${fmt.w(r.power_w)}` }] }))];
   dotPlot(F, er, { log: true, fmt: fmt.j, tick: fmt.j, labelW: 130, xlabel: 'joules (log scale)' });
@@ -719,14 +774,15 @@ function renderEfficiency() {
     { label: 'Per question', f: (r) => fmt.j(r.energy_per_q_j ?? (r.energy_j != null ? r.energy_j / (DATA.classes.length + 1) : null)) },
     { label: 'GPU load', f: (r) => r.gpu_load == null ? '–' : `${d3.format('.0f')(r.gpu_load)}%` }, { label: 'Peak temp.', f: (r) => r.temp_c == null ? '–' : `${r.temp_c} °C` }],
     [...yrows, ...drows]);
-  note(F, `Per answered question: a YOLO frame answers the ${DATA.classes.length} presence questions and the people count at once, so its energy per question is a frame's energy divided by ${DATA.classes.length + 1}; for D3 it is a round's energy divided by its 6 questions (table).`);
+  note(F, `Per answered question: a YOLO frame answers the ${DATA.classes.length} presence questions and the people count at once, so its energy per question is a frame's energy divided by ${DATA.classes.length + 1}; for ${HAS_D1 ? 'D3 and d1' : 'D3'} it is a round's energy divided by its 6 questions (table).`);
   // power trace
-  F = fig(grid, 'f-trace', 'Board power while each model works through the desk clip', 'YOLO26n on every frame it can take; d3-lite answering the dashboard\'s questions over and over. 2-minute replay.');
+  F = fig(grid, 'f-trace', 'Board power while each model works through the desk clip', `YOLO26n on every frame it can take; d3-lite${DATA.replay.traces?.d1 ? ' and d1-2B' : ''} answering the dashboard's questions over and over. 2-minute replay.`);
   const tr = DATA.replay.traces || {};
   const idle = Object.values(DATA.blocks).find((b) => b && b.block === 'webcam')?.idle_w ?? Object.values(DATA.blocks)[0]?.idle_w;
   const series = [];
   if (tr.yolo) series.push({ key: 'yolo26n', label: 'YOLO26n', cls: ent('yolo26n'), points: tr.yolo.filter((q) => q[0] >= 0).map((q) => ({ x: q[0], y: q[1] / 1000 })) });
   if (tr.d3) series.push({ key: 'd3-lite', label: 'd3-lite', cls: ent('d3-lite'), points: tr.d3.filter((q) => q[0] >= 0).map((q) => ({ x: q[0], y: q[1] / 1000 })) });
+  if (tr.d1) series.push({ key: 'd1-2B', label: 'd1-2B', cls: ent('d1-2B'), points: tr.d1.filter((q) => q[0] >= 0).map((q) => ({ x: q[0], y: q[1] / 1000 })) });
   const tmax = d3.max(series.flatMap((s) => s.points.map((q) => q.x))) || 1;
   lineChart(F, { series, noDots: true, xticks: d3.ticks(0, tmax, 6), xfmt: (v) => `${v} s`, xlabel: 'time into the clip', ylabel: 'board input power (W)', yfmt: d3.format('.0f'),
     refs: idle ? [{ y: idle, label: `idle ${d3.format('.1f')(idle)} W` }] : [], tfmt: (pt) => fmt.w(pt.y), ttitle: (x) => `${d3.format('.1f')(x)} s`, empty: 'The desk-clip runs have not happened yet.' });
@@ -734,15 +790,15 @@ function renderEfficiency() {
   // memory
   F = fig(grid, 'f-mem', 'Memory each model takes', `From the ${fmt.mb(DATA.env.mem_total_mb)} the CPU and GPU share: the process after loading and warming up, before any frames are read.`);
   const mrows = [...YOLO.map((m) => yoloAt(m, 640, p)).filter(Boolean).map((r) => ({ label: MODELS[r.model], value: r.mem_mb, cls: ent(r.model), r })),
-    ...D3M.map((m) => d3At(m, DASH)).filter(Boolean).map((r) => ({ label: MODELS[r.model], value: r.mem_mb, cls: ent(r.model), r }))];
+    ...QAM.map((m) => qaAt(m, DASH)).filter(Boolean).map((r) => ({ label: MODELS[r.model], value: r.mem_mb, cls: ent(r.model), r }))];
   hBars(F, mrows, { fmt: fmt.mb, tick: (v) => d3.format('~s')(v * 1e6).replace('M', ' MB').replace('G', ' GB'), labelW: 90 });
-  table(F, [{ label: 'Model', key: 'label' }, { label: 'Process', f: (r) => fmt.mb(r.value) }, { label: 'PyTorch peak (D3)', f: (r) => fmt.mb(r.r.torch_peak_mb) }, { label: 'Load time', f: (r) => fmt.s(r.r.load_s) }], mrows);
+  table(F, [{ label: 'Model', key: 'label' }, { label: 'Process', f: (r) => fmt.mb(r.value) }, { label: HAS_D1 ? 'PyTorch peak (D3, d1)' : 'PyTorch peak (D3)', f: (r) => fmt.mb(r.r.torch_peak_mb) }, { label: 'Load time', f: (r) => fmt.s(r.r.load_s) }], mrows);
 }
 
 function accConfigs() {
   const vis = STATE.ds === 'coco' ? STATE.vis : 'all';
   const cs = DATA.accuracy.configs.filter((c) => c.dataset === STATE.ds && c.variant === vis);
-  const order = (c) => (c.family === 'yolo' ? 0 : 10) + [...YOLO, ...D3M].indexOf(c.model) + c.size / 10000;
+  const order = (c) => ({ yolo: 0, d3: 10, d1: 20 }[c.family] ?? 30) + ALL.indexOf(c.model) + c.size / 10000;
   return cs.sort((a, b) => order(a) - order(b));
 }
 
@@ -750,8 +806,8 @@ function sameInputNote() {
   const same = (DATA.accuracy.same_input || []).filter((d) => d.dataset === STATE.ds);
   if (!same.length) return '';
   const big = same[0].label.split(' · ')[1], small = same[0].as.split(' · ')[1];
-  return ` ${same.map((d) => d.label).join(' and ')} ${same.length > 1 ? 'are' : 'is'} not shown: no image here is larger than ${small} px and D3 never ` +
-    `enlarges an image, so at ${big} it saw the same input and gave exactly the answers it gave at ${small}.`;
+  return ` ${same.map((d) => d.label).join(' and ')} ${same.length > 1 ? 'are' : 'is'} not shown: no image here is larger than ${small} px and ` +
+    `${HAS_D1 ? 'neither D3 nor d1 enlarges' : 'D3 never enlarges'} an image, so at ${big} ${same.length > 1 ? 'each' : 'it'} saw the same input and gave exactly the answers it gave at ${small}.`;
 }
 
 function renderAccuracy() {
@@ -760,7 +816,7 @@ function renderAccuracy() {
   const vis = STATE.ds === 'coco' ? STATE.vis : 'all';
   d3.select('#acc-lede').text(
     `${DATA.classes.length} yes/no questions, one per object (${DATA.classes.map((c) => c.label.toLowerCase()).join(', ')}). YOLO's score for an object is its highest ` +
-    `confidence for that class anywhere in the image; D3's is its probability of "yes". Average precision (AP) measures how well a score ranks the images that ` +
+    `confidence for that class anywhere in the image; ${HAS_D1 ? 'D3\'s and d1\'s are their' : 'D3\'s is its'} probability of "yes". Average precision (AP) measures how well a score ranks the images that ` +
     `contain the object above those that do not, whatever threshold you would pick: 1 is perfect. ` +
     (dsInfo ? `${DS_TITLE[STATE.ds]}: ${dsInfo.images} images. ${dsInfo.note || ''}` : 'This dataset was not measured.') +
     (vis === 'visible' ? ' Clearly visible: an object counts only where one instance covers at least 1% of the image; images where it is only tiny are left out for that object.' : '') +
@@ -785,18 +841,18 @@ function renderAccuracy() {
   // calibration
   F = fig(grid, 'f-calib', 'Can a score be read as a probability?', 'Of all answers that gave the object a score near x, the share where it was really there. On the diagonal, "70%" comes true 70% of the time.');
   const cal = DATA.accuracy.calibration.filter((c) => c.dataset === STATE.ds);
-  const chosen = ['yolo26n', 'd3-lite'].map((m) => cal.filter((c) => c.model === m).sort((a, b) => a.id.localeCompare(b.id))[0]).filter(Boolean);
+  const chosen = ['yolo26n', 'd3-lite', 'd1-2B'].map((m) => cal.filter((c) => c.model === m).sort((a, b) => a.id.localeCompare(b.id))[0]).filter(Boolean);
   lineChart(F, { series: chosen.map((c) => ({ key: c.id, label: `${c.label} (ECE ${fmt.p2(c.ece)})`, cls: ent(c.model), points: c.bins.map((b) => ({ x: b.pred, y: b.obs, b })) })),
     xdomain: [0, 1], ymax: 1, xticks: [0, 0.2, 0.4, 0.6, 0.8, 1], xfmt: d3.format('.0%'), yfmt: d3.format('.0%'), diagonal: true, right: 24, noEndLabels: true,
     xlabel: 'score given', ylabel: 'share really present', tfmt: (pt) => `${d3.format('.0%')(pt.y)} present of ${pt.b.n} answers scored ${d3.format('.0%')(pt.b.lo)}–${d3.format('.0%')(pt.b.hi)}`, ttitle: (x) => `scores near ${d3.format('.0%')(x)}`, empty: 'No results for this dataset yet.' });
   table(F, [{ label: 'Model', key: 'label' }, { label: 'Expected calibration error', f: (c) => fmt.p2(c.ece) }, ...d3.range(10).map((i) => ({ label: `${i * 10}–${i * 10 + 10}%`, f: (c) => { const b = c.bins.find((q) => Math.round(q.lo * 10) === i); return b ? `${d3.format('.0%')(b.obs)} (${b.n})` : '–'; } }))], cal);
   note(F, 'ECE: expected calibration error, the average gap between score and reality (0 is perfect). The table lists every model.');
   // people count
-  F = fig(grid, 'f-count', 'How many people?', 'YOLO counts its person boxes at the dashboard\'s 0.35 threshold; D3 answers a multiple-choice question. Rows: truth; columns: answer; share of each row.');
+  F = fig(grid, 'f-count', 'How many people?', `YOLO counts its person boxes at the dashboard's 0.35 threshold; ${HAS_D1 ? 'D3 and d1 answer' : 'D3 answers'} a multiple-choice question. Rows: truth; columns: answer; share of each row.`);
   const cnt = DATA.accuracy.counts.filter((c) => c.dataset === STATE.ds);
   if (!cnt.length) { empty(F, STATE.ds === 'openimages' ? 'Open Images has no people counts.' : 'Not measured for this dataset yet.'); }
   else {
-    const best = ['yolo', 'd3'].map((f) => cnt.filter((c) => c.family === f).sort((a, b) => b.accuracy - a.accuracy)[0]).filter(Boolean);
+    const best = ['yolo', 'd3', 'd1'].map((f) => cnt.filter((c) => c.family === f).sort((a, b) => b.accuracy - a.accuracy)[0]).filter(Boolean);
     F.chart.selectAll('*').remove();
     const wrap = F.chart.append('div').style('display', 'grid').style('grid-template-columns', 'repeat(auto-fill, minmax(min(230px, 100%), 1fr))').style('gap', '12px');
     const subs = best.map((c) => {
@@ -819,14 +875,14 @@ function renderAccuracy() {
 function renderTradeoff() {
   const grid = document.getElementById('trade-grid'); grid.replaceChildren();
   const vis = STATE.ds === 'coco' ? STATE.vis : 'all';
-  const F = fig(grid, 'f-trade', `Mean AP on ${DS_TITLE[STATE.ds]} against time per image`, `YOLO: time per frame from the speed runs (${STATE.prec.toUpperCase()}). D3: time to answer the ${DATA.classes.length} object questions and the count question about one image, from the accuracy run.`);
+  const F = fig(grid, 'f-trade', `Mean AP on ${DS_TITLE[STATE.ds]} against time per image`, `YOLO: time per frame from the speed runs (${STATE.prec.toUpperCase()}). ${HAS_D1 ? 'D3 and d1' : 'D3'}: time to answer the ${DATA.classes.length} object questions and the count question about one image, from the accuracy run.`);
   const pts = accConfigs().map((c) => {
     let t = null;
     if (c.family === 'yolo') t = yoloAt(c.model, c.size, STATE.prec)?.ms;
     else t = DATA.accuracy_times?.[`${c.dataset}:${c.id}`];
     return { x: t, y: c.map, label: c.label, cls: ent(c.model), tip: [{ cls: ent(c.model), text: `mean AP ${fmt.p2(c.map)} · ${fmt.ms(t)} per image` }] };
   });
-  const present = [...YOLO, ...D3M].filter((m) => accConfigs().some((c) => c.model === m));
+  const present = ALL.filter((m) => accConfigs().some((c) => c.model === m));
   scatter(F, pts, { xlabel: 'time per image (log scale)', ylabel: 'mean AP', legend: present.map((m) => ({ label: MODELS[m], cls: ent(m) })), empty: 'No accuracy results for this dataset yet.' });
   table(F, [{ label: 'Model', key: 'label' }, { label: 'Time per image', f: (p) => fmt.ms(p.x) }, { label: 'Mean AP', f: (p) => fmt.p2(p.y) }], pts);
 }
@@ -837,25 +893,35 @@ function renderDesk() {
   const r = DATA.replay;
   if (r.yolo_alone) {
     const a = r.yolo_alone, b = r.yolo_both;
-    tile(tiles, 'YOLO26n frames per second', fmt.n(a.fps), 'fps', `${fmt.n(a.processed)} of ${fmt.n(a.clip_frames)} frames · ${b ? `with d3-lite: ${fmt.n(b.fps)} fps` : 'alone'}`, 'c-yolo26n');
+    tile(tiles, 'YOLO26n frames per second', fmt.n(a.fps), 'fps', `${fmt.n(a.processed)} of ${fmt.n(a.clip_frames)} frames · ${b ? `with d3-lite: ${fmt.n(b.fps)} fps` : 'alone'}${r.yolo_with_d1 ? ` · with d1-2B: ${fmt.n(r.yolo_with_d1.fps)} fps` : ''}`, 'c-yolo26n');
     tile(tiles, 'YOLO26n camera-to-result', ...split(fmt.ms(a.latency_ms)), `p95 ${fmt.ms(a.latency_p95)}${b ? ` · with d3-lite ${fmt.ms(b.latency_ms)}` : ''}`, 'c-yolo26n');
   }
   if (r.d3_alone) {
     const a = r.d3_alone, b = r.d3_both;
     tile(tiles, 'd3-lite camera-to-answer', ...split(fmt.ms(a.latency_ms)), `${d3.format('.2f')(a.answers_per_s)} answers/s${b ? ` · with YOLO26n ${fmt.ms(b.latency_ms)}` : ''}`, 'c-d3-lite');
   }
-  if (r.agreement) tile(tiles, 'Agreement on "person"', fmt.pct(r.agreement.person), '', `on "phone": ${fmt.pct(r.agreement.phone)} (YOLO box above 0.35 vs D3 yes ≥ 50%)`);
+  if (r.d1_alone) {
+    const a = r.d1_alone, b = r.d1_both;
+    tile(tiles, 'd1-2B camera-to-answer', ...split(fmt.ms(a.latency_ms)), `${d3.format('.2f')(a.answers_per_s)} answers/s${b ? ` · with YOLO26n ${fmt.ms(b.latency_ms)}` : ''}`, 'c-d1-2B');
+  }
+  if (r.agreement) tile(tiles, r.agreement_d1 ? 'd3-lite and YOLO agree on "person"' : 'Agreement on "person"', fmt.pct(r.agreement.person), '', `on "phone": ${fmt.pct(r.agreement.phone)} (YOLO box above 0.35 vs D3 yes ≥ 50%)`);
+  if (r.agreement_d1) tile(tiles, 'd1-2B and YOLO agree on "person"', fmt.pct(r.agreement_d1.person), '', `on "phone": ${fmt.pct(r.agreement_d1.phone)} (YOLO box above 0.35 vs d1 yes ≥ 50%)`);
   if (r.yolo_both) {
     const m = Math.min(r.yolo_both.mem_avail_min_mb ?? Infinity, r.d3_both?.mem_avail_min_mb ?? Infinity);
-    if (Number.isFinite(m)) tile(tiles, 'Memory left with both running', ...split(fmt.mb(m)), `of ${fmt.mb(DATA.env.mem_total_mb)}`);
+    if (Number.isFinite(m)) tile(tiles, r.yolo_with_d1 ? 'Memory left with YOLO26n and d3-lite' : 'Memory left with both running', ...split(fmt.mb(m)), `of ${fmt.mb(DATA.env.mem_total_mb)}`);
+  }
+  if (r.yolo_with_d1) {
+    const m = Math.min(r.yolo_with_d1.mem_avail_min_mb ?? Infinity, r.d1_both?.mem_avail_min_mb ?? Infinity);
+    if (Number.isFinite(m)) tile(tiles, 'Memory left with YOLO26n and d1-2B', ...split(fmt.mb(m)), `of ${fmt.mb(DATA.env.mem_total_mb)}`);
   }
   const tl = r.timeline || {};
   for (const [name, yi, di, dq] of [['person', 1, 1, 'Is there a person in the image?'], ['phone', 2, 2, 'Is someone holding a phone?']]) {
     const F = fig(grid, `f-tl-${name}`, name === 'person' ? 'Person in view, through the clip' : 'Phone, through the clip',
-      `YOLO26n: highest ${name === 'person' ? 'person' : 'cell phone'} box confidence per half second (0 when none passes 0.35). d3-lite: probability of yes to "${dq}", at the frame time it looked at.`);
+      `YOLO26n: highest ${name === 'person' ? 'person' : 'cell phone'} box confidence per half second (0 when none passes 0.35). ${tl.d1 ? 'd3-lite and d1-2B' : 'd3-lite'}: probability of yes to "${dq}", at the frame time ${tl.d1 ? 'each' : 'it'} looked at.`);
     const series = [];
     if (tl.yolo) series.push({ key: 'y', label: 'YOLO26n', cls: ent('yolo26n'), points: tl.yolo.map((q) => ({ x: q[0], y: q[yi] })) });
     if (tl.d3) series.push({ key: 'd', label: 'd3-lite', cls: ent('d3-lite'), points: tl.d3.filter((q) => q[di] != null).map((q) => ({ x: q[0], y: q[di], lag: q[3] })) });
+    if (tl.d1) series.push({ key: 'd1', label: 'd1-2B', cls: ent('d1-2B'), points: tl.d1.filter((q) => q[di] != null).map((q) => ({ x: q[0], y: q[di], lag: q[3] })) });
     lineChart(F, { series, noDots: true, curve: d3.curveStepAfter, ymax: 1, xdomain: [0, tl.duration || 120], xticks: d3.ticks(0, tl.duration || 120, 8), xfmt: (v) => `${v} s`,
       yfmt: d3.format('.0%'), ylabel: 'confidence / probability', xlabel: 'time into the clip', height: 200, noEndLabels: true,
       tfmt: (pt) => d3.format('.0%')(pt.y), ttitle: (x) => { const pr = (tl.prompts || []).filter((q) => q.t <= x).at(-1); return `${d3.format('.1f')(x)} s${pr ? ` · ${pr.text}` : ''}`; }, empty: 'The desk-clip runs have not happened yet.' });
@@ -872,20 +938,21 @@ function renderDesk() {
     }
     table(F, [{ label: 'Prompt', f: (p) => p.text }, { label: 'From', f: (p) => `${p.t} s` },
       { label: 'YOLO26n (mean)', f: (p, i) => { const end = (tl.prompts.find((q) => q.t > p.t) || {}).t ?? tl.duration; const v = (tl.yolo || []).filter((q) => q[0] >= p.t && q[0] < end).map((q) => q[yi]); return v.length ? d3.format('.0%')(d3.mean(v)) : '–'; } },
-      { label: 'd3-lite (mean)', f: (p) => { const end = (tl.prompts.find((q) => q.t > p.t) || {}).t ?? tl.duration; const v = (tl.d3 || []).filter((q) => q[0] >= p.t && q[0] < end && q[di] != null).map((q) => q[di]); return v.length ? d3.format('.0%')(d3.mean(v)) : '–'; } }], tl.prompts || []);
-    note(F, r.d3_alone ? `Grey bands mark every other prompt of the recording (hover for the prompt). Each d3-lite answer is about a frame ${fmt.ms(r.d3_alone.latency_ms)} older than the moment it arrives.` : '');
+      { label: 'd3-lite (mean)', f: (p) => { const end = (tl.prompts.find((q) => q.t > p.t) || {}).t ?? tl.duration; const v = (tl.d3 || []).filter((q) => q[0] >= p.t && q[0] < end && q[di] != null).map((q) => q[di]); return v.length ? d3.format('.0%')(d3.mean(v)) : '–'; } },
+      ...(tl.d1 ? [{ label: 'd1-2B (mean)', f: (p) => { const end = (tl.prompts.find((q) => q.t > p.t) || {}).t ?? tl.duration; const v = tl.d1.filter((q) => q[0] >= p.t && q[0] < end && q[di] != null).map((q) => q[di]); return v.length ? d3.format('.0%')(d3.mean(v)) : '–'; } }] : [])], tl.prompts || []);
+    note(F, r.d3_alone ? `Grey bands mark every other prompt of the recording (hover for the prompt). Each d3-lite answer is about a frame ${fmt.ms(r.d3_alone.latency_ms)} older than the moment it arrives${r.d1_alone ? `; each d1-2B answer, ${fmt.ms(r.d1_alone.latency_ms)} older` : ''}.` : '');
   }
 }
 
 function renderCold() {
   const grid = document.getElementById('cold-grid'); grid.replaceChildren();
-  const F = fig(grid, 'f-cold', 'Time from start to the first result', 'Python and library imports, loading the model, warming up (D3 compiles and tunes its GPU kernels, as the dashboard\'s worker does), then the first answer.');
+  const F = fig(grid, 'f-cold', 'Time from start to the first result', `Python and library imports, loading the model, warming up (D3 compiles and tunes its GPU kernels, as the dashboard's worker does${HAS_D1 ? '; d1 answers once' : ''}), then the first answer. Each bar is the fastest of the runs: reads from the board's SSD sometimes stalled for up to 30 s, which slowed some starts (the table gives the slowest run too).`);
   const V = { 'files-cold': 'files cold', 'files-warm': 'files warm', 'triton-cold': 'files warm, kernels cold' };
-  const rows = [...DATA.coldstart].sort((a, b) => ([...YOLO, ...D3M].indexOf(a.model) - [...YOLO, ...D3M].indexOf(b.model)) || Object.keys(V).indexOf(a.variant) - Object.keys(V).indexOf(b.variant))
+  const rows = [...DATA.coldstart].sort((a, b) => (ALL.indexOf(a.model) - ALL.indexOf(b.model)) || Object.keys(V).indexOf(a.variant) - Object.keys(V).indexOf(b.variant))
     .map((r) => ({ ...r, label: `${r.label} · ${V[r.variant] || r.variant}`, dim: r.variant !== 'files-cold' }));
   const parts = [{ key: 'import_s', label: 'imports', cls: 'c-g1' }, { key: 'load_s', label: 'load model', cls: 'c-g2' }, { key: 'warmup_s', label: 'warm-up', cls: 'c-g3' }, { key: 'first_answer_s', label: 'first result', cls: 'c-g4' }];
   hBars(F, rows, { parts, fmt: fmt.s, vlabel: (r) => fmt.s(r.total_s), labelW: 250, tick: (v) => `${v} s`, empty: 'Not measured yet.' });
-  table(F, [{ label: 'Model and start', key: 'label' }, ...parts.map((p) => ({ label: p.label, f: (r) => fmt.s(r[p.key]) })), { label: 'Total', f: (r) => fmt.s(r.total_s) }, { label: 'Runs', key: 'repeats' }], rows);
+  table(F, [{ label: 'Model and start', key: 'label' }, ...parts.map((p) => ({ label: p.label, f: (r) => fmt.s(r[p.key]) })), { label: 'Total', f: (r) => fmt.s(r.total_s) }, { label: 'Slowest run', f: (r) => r.repeats > 1 ? fmt.s(r.slowest_s) : '–' }, { label: 'Runs', key: 'repeats' }], rows);
 }
 
 function renderPower() {
@@ -893,12 +960,13 @@ function renderPower() {
   const P = DATA.power;
   const modes = [...DATA.config.power.modes.map((m) => [m, 'locked']), ['25W', 'dvfs']];
   const label = ([m, c]) => `${m.replace('MAXN_SUPER', 'MAXN\nSUPER').replace(/^(\d+)W$/, '$1 W')}${c === 'dvfs' ? '\nnormal clocks' : ''}`;
-  const cfgs = [...DATA.config.power.yolo.map(([m, s, p]) => ({ fam: 'yolo', m, s, p })), ...DATA.config.power.d3.map(([m, s]) => ({ fam: 'd3', m, s }))];
+  const cfgs = [...DATA.config.power.yolo.map(([m, s, p]) => ({ fam: 'yolo', m, s, p })), ...DATA.config.power.d3.map(([m, s]) => ({ fam: 'd3', m, s })),
+    ...(HAS_D1 ? DATA.config.power.d1 || [] : []).map(([m, s]) => ({ fam: 'd1', m, s }))];
   for (const c of cfgs) {
     const F = fig(grid, `f-power-${c.m}`, c.fam === 'yolo' ? `${MODELS[c.m]} (${c.s}, ${c.p.toUpperCase()}): time per frame` : `${MODELS[c.m]} (${c.s} px, dashboard's questions): time per answer`, null);
     const rows = modes.map((md) => {
       const r = c.fam === 'yolo' ? pick(P.yolo, (x) => x.model === c.m && x.imgsz === c.s && x.precision === c.p && x.power_mode === md[0] && x.clocks === md[1])
-        : pick(P.d3, (x) => x.model === c.m && x.size === c.s && x.power_mode === md[0] && x.clocks === md[1]);
+        : pick(P[c.fam], (x) => x.model === c.m && x.size === c.s && x.power_mode === md[0] && x.clocks === md[1]);
       return r ? { label: label(md), value: c.fam === 'yolo' ? r.ms : r.ms / 1000, cls: ent(c.m), r, tip: [{ cls: ent(c.m), text: `${fmt.ms(r.ms)} at ${fmt.w(r.power_w)}, ${fmt.j(r.energy_j)} per result` }] } : null;
     }).filter(Boolean);
     columns(F, rows, { fmt: c.fam === 'yolo' ? fmt.ms : (v) => `${d3.format('.2f')(v)} s`, tick: c.fam === 'yolo' ? d3.format('~f') : d3.format('.1f'), height: 214 });
@@ -911,11 +979,13 @@ function renderMethod() {
   const e = DATA.env, C = DATA.config;
   const items = [
     ['Board', `${e.board || 'Jetson'} · ${fmt.mb(e.mem_total_mb)} shared memory · ${e.l4t || ''}`],
-    ['Software (in Docker)', `Python ${e.python} · PyTorch ${e.torch} · TensorRT ${e.tensorrt} · Transformers ${e.transformers} · Triton ${e.triton} · flash-linear-attention ${e.fla} · OpenCV ${e.opencv} · Ultralytics ${e.ultralytics}`],
+    ['Software (in Docker)', `Python ${e.python} · PyTorch ${e.torch} · TensorRT ${e.tensorrt} · Transformers ${e.transformers} · Triton ${e.triton} · flash-linear-attention ${e.fla} · OpenCV ${e.opencv} · Ultralytics ${e.ultralytics}${e.d1_image ? ` · d1 in a second image, the same but for Transformers ${e.d1_image.transformers}` : ''}`],
     ['Camera', e.camera ? `${e.camera.camera}, ${e.camera.width}×${e.camera.height} MJPEG, ${e.camera.fps} fps, ${Math.round(e.camera.duration_s)} s clip` : 'no clip'],
-    ['D3 models', Object.entries(e.models || {}).map(([k, v]) => `${k} @ ${String(v.revision).slice(0, 10)} (code ${typeof v.code_vs_lite === 'string' ? v.code_vs_lite : 'differs'} to the reviewed d3-lite)`).join(' · ') + ' · d3-lite from the dashboard'],
-    ['Repeats', `${C.run.repeats} fresh process${C.run.repeats === 1 ? '' : 'es'} per speed setting; ${C.yolo.warmup_frames} warm-up and ${C.yolo.measure_frames} measured frames (YOLO); ${C.d3.warmup_rounds} warm-up and ${C.d3.measure_rounds} measured answers per setting (D3)`],
-    ['Clocks', Object.values(DATA.blocks).filter(Boolean).sort((p, q) => ['main', 'coldstart', 'power', 'webcam'].indexOf(p.block) - ['main', 'coldstart', 'power', 'webcam'].indexOf(q.block) || p.power_mode.localeCompare(q.power_mode) || p.clocks.localeCompare(q.clocks)).map((b) => `${b.block} ${b.power_mode} ${b.clocks}: GPU ${b.clocks_seen?.gpu_min_freq_mhz}–${b.clocks_seen?.gpu_max_freq_mhz} MHz, idle ${fmt.w(b.idle_w)}`).join(' · ')],
+    ['D3 models', Object.entries(e.models || {}).filter(([k]) => !D1M.includes(k)).map(([k, v]) => `${k} @ ${String(v.revision).slice(0, 10)} (code ${typeof v.code_vs_lite === 'string' ? v.code_vs_lite : 'differs'} to the reviewed d3-lite)`).join(' · ') + ' · d3-lite from the dashboard'],
+    ...(Object.keys(e.models || {}).some((k) => D1M.includes(k)) ? [['d1 models', Object.entries(e.models).filter(([k]) => D1M.includes(k))
+      .map(([k, v]) => `${k} @ ${String(v.revision).slice(0, 10)} (Liquid AI; its own model code, ${v.code_files} files, loaded with trust_remote_code)`).join(' · ')]] : []),
+    ['Repeats', `${C.run.repeats} fresh process${C.run.repeats === 1 ? '' : 'es'} per speed setting; ${C.yolo.warmup_frames} warm-up and ${C.yolo.measure_frames} measured frames (YOLO); ${C.d3.warmup_rounds} warm-up and ${C.d3.measure_rounds} measured answers per setting (D3)${HAS_D1 && C.d1 ? `; ${C.d1.warmup_rounds} and ${C.d1.measure_rounds} (d1)` : ''}`],
+    ['Clocks', Object.values(DATA.blocks).filter(Boolean).sort((p, q) => ['main', 'coldstart', 'power', 'webcam'].indexOf(p.block) - ['main', 'coldstart', 'power', 'webcam'].indexOf(q.block) || p.power_mode.localeCompare(q.power_mode) || p.clocks.localeCompare(q.clocks)).map((b) => `${b.block}${b.image === 'd1' ? ' (d1 image)' : ''} ${b.power_mode} ${b.clocks}: GPU ${b.clocks_seen?.gpu_min_freq_mhz}–${b.clocks_seen?.gpu_max_freq_mhz} MHz, idle ${fmt.w(b.idle_w)}`).join(' · ')],
     ['Generated', `${DATA.generated} from ${DATA.jobs_total} job results (run "${DATA.run}")`],
   ];
   const dl = el.append('div').attr('class', 'callout').append('dl').attr('class', 'kv');
@@ -928,23 +998,28 @@ function renderMethod() {
     'Energy is the whole board\'s input power, including CPU, memory, camera-free idle draw and the fan; "above idle" subtracts the idle power measured before each block with the same clock settings.',
     'Memory is the drop in available system memory while the model process loads and warms up; on the Orin the CPU and GPU share it, so this is what the model costs the system.',
     'PyTorch warns that this GPU (compute capability 8.7) is not in its official build list; it runs the 8.0 kernels, and every D3 result here comes from that build.',
-    'Desk webcam frames: 100 frames of one 2-minute clip of a person working at a desk, labelled by hand. They are close to the real use but few and correlated, so their intervals are wide.',
+    'Reads from this board\'s SSD sometimes stalled for up to 30 s: the drive\'s signal that a read had finished got lost, and the kernel picked the result up only at its next look or at its 30 s timeout (it logged these as NVMe timeouts, "completion polled"). This affects only what reads from disk while it is timed: start-up times, given as the fastest of the runs, and the desk-clip replays, which read the frames from the recorded clip. D3\'s and YOLO\'s replays showed no stalls; d1\'s did, so d1\'s replay reads the whole clip into the file cache before the timed part. That removed the stalls when d1 runs alone; next to YOLO there is too little memory left to keep the whole clip cached, and a stall can still lower that run\'s answers per second (the latencies are medians and hardly move). Speed and accuracy runs work on images already in memory.',
+    `Desk webcam frames: ${DATA.datasets.webcam?.images ?? 'the'} frames of one 2-minute clip of a person working at a desk, labelled by hand. They are close to the real use but few and correlated, so their intervals are wide.`,
   ];
-  for (const why of Object.values(C.d3.excluded || {})) notes.unshift(why);
+  if (HAS_D1) notes.push(
+    'd1 (Liquid AI) runs through its own model code from the Hugging Face Hub (trust_remote_code) at a pinned revision, in bfloat16, in a second Docker image that differs from the first only in Transformers (5.19.0, which its code needs; D3\'s code is pinned to 5.17.0). The SHA-256 of every code file is in the run\'s environment record.',
+    'd1 reads a frame and all its questions in one pass; D3 runs each question as its own sequence (several at once on the GPU). A d1 time is one whole call, with no split into preparing and running.',
+    'd1 is under the LFM Open License v1.0: commercial use is licensed only to organisations with less than US$10 million annual revenue. D3 is under Apache-2.0, YOLO26 under AGPL-3.0.');
+  for (const why of [...Object.values(C.d3.excluded || {}), ...Object.values(C.d1?.excluded || {})]) notes.unshift(why);
   el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text('Read the numbers with these in mind');
   el.append('ul').selectAll('li').data(notes).join('li').text((d) => d);
   if (DATA.failures.length) {
     el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text(`Jobs that failed (${DATA.failures.length})`);
     el.append('ul').selectAll('li').data(DATA.failures).join('li').text((d) => `${d.id}: ${d.error}`);
   }
-  el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text('The dashboard\'s D3 questions');
+  el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text(HAS_D1 ? 'The dashboard\'s questions (asked of D3 and d1)' : 'The dashboard\'s D3 questions');
   el.append('ul').selectAll('li').data(DATA.dashboard_questions).join('li').text((q) => `${q.instructions} (${q.type === 'noul' ? 'yes/no' : q.type}${q.criteria ? ': ' + (Array.isArray(q.criteria) ? q.criteria.join(', ') : Object.values(q.criteria).join(', ')) : ''})`);
   const ds = Object.entries(DATA.datasets);
   if (ds.length) {
     el.append('h3').style('font-size', '15px').style('margin', '18px 0 4px').text('Images with and without each object');
     const F = { tv: el.append('details').attr('class', 'tv').attr('open', true) };
     F.tv.append('summary').text('Table');
-    table(F, [{ label: 'Object', f: (c) => c.label }, ...ds.map(([k, d]) => ({ label: `${DS_TITLE[k]} (${d.images})`, f: (c) => `${d.pos[c.id]} / ${d.neg[c.id]}` })), { label: 'D3 question', f: (c) => c.ask, left: true }], DATA.classes);
+    table(F, [{ label: 'Object', f: (c) => c.label }, ...ds.map(([k, d]) => ({ label: `${DS_TITLE[k]} (${d.images})`, f: (c) => `${d.pos[c.id]} / ${d.neg[c.id]}` })), { label: HAS_D1 ? 'Question (D3 and d1)' : 'D3 question', f: (c) => c.ask, left: true }], DATA.classes);
   }
 }
 

@@ -21,6 +21,9 @@ from common import CFG, CLASSES, COUNTS  # noqa: E402
 RNG = np.random.default_rng(7)
 YOLO_LABEL = {"yolo26n": "YOLO26n", "yolo26s": "YOLO26s", "yolo26m": "YOLO26m"}
 D3_LABEL = {"d3-edge": "d3-edge", "d3-lite": "d3-lite", "d3-nano": "d3-nano"}
+D1_LABEL = {"d1-2B": "d1-2B"}
+LABEL = {"yolo": YOLO_LABEL, "d3": D3_LABEL, "d1": D1_LABEL}  # by runner (family)
+QA = ("d3", "d1")  # the families that answer typed questions
 
 
 def med(xs):
@@ -168,8 +171,21 @@ def load(run):
             jobs[r["job"]["id"]] = r
     blocks = {os.path.basename(p)[:-5]: common.read_json(p) for p in glob.glob(os.path.join(base, "blocks", "*.json"))}
     env = common.read_json(os.path.join(base, "environment.json"), {})
+    env_d1 = common.read_json(os.path.join(base, "environment-d1.json"), None)
+    if env_d1:
+        env["d1_image"] = {k: env_d1.get(k) for k in ("python", "torch", "transformers", "triton")}
+        env["models"] = {**env.get("models", {}), **{k: v for k, v in env_d1.get("models", {}).items() if k in D1_LABEL}}
     cfg = common.read_json(os.path.join(base, "config.json"), None) or CFG
+    fill(cfg, CFG)  # settings added since the run (such as d1's) from bench.toml; the run's own values stay
     return base, jobs, blocks, env, cfg
+
+
+def fill(a, b):
+    for k, v in b.items():
+        if k not in a:
+            a[k] = v
+        elif isinstance(a[k], dict) and isinstance(v, dict):
+            fill(a[k], v)
 
 
 def ok(jobs, exp=None, runner=None):
@@ -218,12 +234,18 @@ def yolo_speed(jobs, exp="speed", block_power=None):
     return out
 
 
-def d3_speed(jobs, exp="speed"):
+def stage(st, part):
+    s = st["ms"].get(part)
+    return s["median"] if s else None
+
+
+def d3_speed(jobs, exp="speed", runner="d3"):
+    """Time, energy and memory per question setting of the question-answering models (D3, d1: runner)."""
     groups = defaultdict(list)
-    for r in ok(jobs, exp, "d3"):
+    for r in ok(jobs, exp, runner):
         j = r["job"]
         for key, st in r["raw"]["settings"].items():
-            groups[(j["model"], j["kernels"], j["batch_size"], key, r["block"]["power_mode"], r["block"]["clocks"])].append((r, st))
+            groups[(j["model"], j["kernels"], j.get("batch_size"), key, r["block"]["power_mode"], r["block"]["clocks"])].append((r, st))
     out = []
     for (m, k, b, key, _, _), pairs in sorted(groups.items()):
         st0 = pairs[0][1]
@@ -234,13 +256,15 @@ def d3_speed(jobs, exp="speed"):
         ea = [t["energy_above_idle_j"] / n if t.get("energy_above_idle_j") is not None else None for t, n in zip(tel, rounds)]
         nq = st0["n_questions"]
         out.append({
-            "model": m, "label": D3_LABEL.get(m, m), "kernels": k, "batch_size": b, "key": key,
+            "model": m, "label": LABEL[runner].get(m, m), "family": runner, "kernels": k, "batch_size": b, "key": key,
             "factor": st0.get("factor"), "questions": st0["questions"], "n_questions": nq, "size": st0["size"],
             "image": st0["image"], "tokens": rnd(med([st["tokens"] for _, st in pairs]), 0), "repeats": len(pairs),
             "ms": rnd(med(per_rep), 1), "ms_lo": rnd(min(per_rep), 1), "ms_hi": rnd(max(per_rep), 1),
             "p95": rnd(med([st["ms"]["total"]["p95"] for _, st in pairs]), 1),
-            "prepare": rnd(med([st["ms"]["prepare"]["median"] for _, st in pairs]), 1),
-            "run": rnd(med([st["ms"]["run"]["median"] for _, st in pairs]), 1),
+            "prepare": rnd(med([stage(st, "prepare") for _, st in pairs]), 1),
+            "run": rnd(med([stage(st, "run") for _, st in pairs]), 1),
+            "boxes": rnd(med([st.get("boxes_median") for _, st in pairs]), 1),
+            "warmup_s": rnd(med([r["raw"].get("warmup_s") for r, _ in pairs]), 1),
             "power_w": rnd(med([t.get("power_w") for t in tel])), "energy_j": rnd(med(e), 3),
             "energy_above_idle_j": rnd(med(ea), 3), "energy_per_q_j": rnd(med(e) / nq if med(e) else None, 4),
             "gpu_load": rnd(med([t.get("gpu_load") for t in tel]), 1), "temp_c": rnd(max([t.get("temp_max_c") or 0 for t in tel]), 1),
@@ -254,19 +278,20 @@ def d3_speed(jobs, exp="speed"):
 
 
 def same_input(jobs):
-    """(config id, dataset) of D3 runs whose answers equal those at a smaller size of the same model: the images were
-    already no larger than the smaller size, and D3 never enlarges them, so the larger setting saw the same input."""
+    """(config id, dataset) of D3 and d1 runs whose answers equal those at a smaller size of the same model: the images
+    were already no larger than the smaller size, and neither enlarges them, so the larger setting saw the same input."""
     runs = defaultdict(dict)
-    for r in ok(jobs, "accuracy", "d3"):
-        j = r["job"]
-        for ds, rows in r["raw"]["datasets"].items():
-            runs[(j["model"], ds)][j["size"]] = {x["id"]: (x["score"], x.get("people")) for x in rows}
+    for runner in QA:
+        for r in ok(jobs, "accuracy", runner):
+            j = r["job"]
+            for ds, rows in r["raw"]["datasets"].items():
+                runs[(runner, j["model"], ds)][j["size"]] = {x["id"]: (x["score"], x.get("people")) for x in rows}
     dup = {}
-    for (model, ds), by_size in runs.items():
+    for (runner, model, ds), by_size in runs.items():
         sizes = sorted(by_size)
         for i, s in enumerate(sizes[1:], 1):
             if by_size[s] == by_size[sizes[i - 1]]:
-                dup[(f"{model}-{s}", ds)] = f"{D3_LABEL[model]} · {sizes[i - 1]}"
+                dup[(f"{model}-{s}", ds)] = (f"{LABEL[runner][model]} · {s}", f"{LABEL[runner][model]} · {sizes[i - 1]}")
     return dup
 
 
@@ -279,7 +304,8 @@ def accuracy(jobs):
             cid, label, fam = f"{j['model']}-{j['imgsz']}-{j['precision']}", f"{YOLO_LABEL[j['model']]} · {j['imgsz']}", "yolo"
             model, size = j["model"], j["imgsz"]
         else:
-            cid, label, fam = f"{j['model']}-{j['size']}", f"{D3_LABEL[j['model']]} · {j['size']}", "d3"
+            fam = j["runner"]
+            cid, label = f"{j['model']}-{j['size']}", f"{LABEL[fam][j['model']]} · {j['size']}"
             model, size = j["model"], j["size"]
         for dsname, rows in r["raw"]["datasets"].items():
             ds = common.dataset(dsname)
@@ -314,8 +340,7 @@ def accuracy(jobs):
                                "matrix": mat, "accuracy": rnd(sum(1 for t_, p in pairs if t_ == p) / len(pairs)),
                                "within_one": rnd(sum(1 for t_, p in pairs if abs(COUNTS.index(t_) - COUNTS.index(p)) <= 1) / len(pairs)),
                                "n": len(pairs)})
-    same = [{"dataset": ds, "label": f"{D3_LABEL[cid.rsplit('-', 1)[0]]} · {cid.rsplit('-', 1)[1]}", "as": like}
-            for (cid, ds), like in sorted(dup.items())]
+    same = [{"dataset": ds, "label": label, "as": like} for (cid, ds), (label, like) in sorted(dup.items())]
     return {"configs": configs, "per_class": per_class, "counts": counts, "calibration": calib, "same_input": same}
 
 
@@ -326,7 +351,8 @@ def replay(jobs):
         if j["exp"] == "replay":
             out["solo"].setdefault(j["runner"], []).append(r)
         elif j["exp"] == "hybrid":
-            out["both"].setdefault("runs", []).append(r)
+            partner = next(k for k in j["parts"] if k != "yolo")   # d3 or d1, running next to YOLO
+            out["both"].setdefault(partner, []).append(r)
     res = {}
 
     def yolo_stats(raw, tel):
@@ -346,15 +372,13 @@ def replay(jobs):
         stats = [yolo_stats(r["raw"], r["telemetry"].get("measure")) if kind == "yolo" else
                  d3_stats(r["raw"], r["telemetry"].get("measure")) for r in rs]
         res[f"{kind}_alone"] = {k: med([s[k] for s in stats]) for k in stats[0]}
-    for r in out["both"].get("runs", []):
-        ys = yolo_stats(r["raw"]["yolo"], r["telemetry"].get("yolo:measure"))
-        ds = d3_stats(r["raw"]["d3"], r["telemetry"].get("d3:measure"))
-        res.setdefault("_both", []).append((ys, ds))
-    if res.get("_both"):
-        bl = res.pop("_both")
-        res["yolo_both"] = {k: med([b[0][k] for b in bl]) for k in bl[0][0]}
-        res["d3_both"] = {k: med([b[1][k] for b in bl]) for k in bl[0][1]}
-    # Timeline of the first solo runs: YOLO person/phone confidence per 0.5 s, D3 probabilities per answer.
+    # Both at once. yolo_both / d3_both: YOLO with D3 (the first pairing); yolo_with_d1 / d1_both: YOLO with d1.
+    for partner, runs in out["both"].items():
+        bl = [(yolo_stats(r["raw"]["yolo"], r["telemetry"].get("yolo:measure")),
+               d3_stats(r["raw"][partner], r["telemetry"].get(f"{partner}:measure"))) for r in runs]
+        res["yolo_both" if partner == "d3" else f"yolo_with_{partner}"] = {k: med([b[0][k] for b in bl]) for k in bl[0][0]}
+        res[f"{partner}_both"] = {k: med([b[1][k] for b in bl]) for k in bl[0][1]}
+    # Timeline of the first solo runs: YOLO person/phone confidence per 0.5 s, D3 and d1 probabilities per answer.
     meta, _ = common.webcam_clip()
     tl = {}
     if out["solo"].get("yolo"):
@@ -365,28 +389,31 @@ def replay(jobs):
         b = (t // step).astype(int)
         tl["yolo"] = [[round(k * step, 2), round(float(pc[b == k].max()), 3), round(float(ph[b == k].max()), 3)]
                       for k in np.unique(b)]
-    if out["solo"].get("d3"):
-        rows = out["solo"]["d3"][0]["raw"]["rows"]
-        tl["d3"] = [[r["t_capture"], r["noul"].get("person"), r["noul"].get("phone"), round(r["t_done"] - r["t_capture"], 3)]
-                    for r in rows]
+    for kind in QA:
+        if out["solo"].get(kind):
+            rows = out["solo"][kind][0]["raw"]["rows"]
+            tl[kind] = [[r["t_capture"], r["noul"].get("person"), r["noul"].get("phone"), round(r["t_done"] - r["t_capture"], 3)]
+                        for r in rows]
     if meta:
         tl["prompts"] = meta.get("prompts", [])
         tl["duration"] = meta["duration_s"]
-    # Agreement: at each D3 answer, YOLO's verdict on the same frame time (conf > threshold) vs D3's (p >= 0.5).
-    if "yolo" in tl and "d3" in tl:
+    # Agreement: at each D3 (d1) answer, YOLO's verdict on the same frame time (conf > threshold) vs its p >= 0.5.
+    for kind in QA:
+        if "yolo" not in tl or kind not in tl:
+            continue
         yt = np.array(out["solo"]["yolo"][0]["raw"]["rows"], float)
         cols = out["solo"]["yolo"][0]["raw"]["columns"]
         agree = {}
         for name, ci, di in (("person", cols.index("person_conf"), 1), ("phone", cols.index("phone_conf"), 2)):
             hits, n = 0, 0
-            for row in tl["d3"]:
+            for row in tl[kind]:
                 if row[di] is None:
                     continue
                 k = int(np.abs(yt[:, cols.index("t_capture")] - row[0]).argmin())
                 hits += int((yt[k, ci] > 0) == (row[di] >= 0.5))
                 n += 1
             agree[name] = rnd(hits / n) if n else None
-        res["agreement"] = agree
+        res["agreement" if kind == "d3" else f"agreement_{kind}"] = agree
     res["timeline"] = tl
     # Power traces of the solo runs, for the efficiency section
     traces = {}
@@ -404,12 +431,16 @@ def coldstart(jobs):
         groups[(j["runner"], j["model"], j["variant"])].append(r["raw"])
     out = []
     for (runner, model, variant), raws in sorted(groups.items()):
-        row = {"runner": runner, "model": model, "label": (YOLO_LABEL if runner == "yolo" else D3_LABEL).get(model, model),
-               "variant": variant, "repeats": len(raws), "total_s": rnd(med([x["first_result_s"] for x in raws]), 2),
-               "import_s": rnd(med([x["import_s"] for x in raws]), 2), "load_s": rnd(med([x["load_s"] for x in raws]), 2)}
-        if runner == "d3":
-            row["warmup_s"] = rnd(med([x["warmup_s"] for x in raws]), 2)
-            row["first_answer_s"] = rnd(med([x["first_answer_s"] for x in raws]), 2)
+        # The fastest run, whole (its parts add up to its total): a start reads from disk, and on this board a read
+        # sometimes stalls for up to 30 s (lost NVMe interrupts), which only ever adds time. The slowest is kept too.
+        best = min(raws, key=lambda x: x["first_result_s"])
+        row = {"runner": runner, "model": model, "label": LABEL[runner].get(model, model),
+               "variant": variant, "repeats": len(raws), "total_s": rnd(best["first_result_s"], 2),
+               "slowest_s": rnd(max(x["first_result_s"] for x in raws), 2),
+               "import_s": rnd(best["import_s"], 2), "load_s": rnd(best["load_s"], 2)}
+        if runner in QA:
+            row["warmup_s"] = rnd(best["warmup_s"], 2)
+            row["first_answer_s"] = rnd(best["first_answer_s"], 2)
         else:
             row["first_answer_s"] = rnd(row["total_s"] - row["import_s"] - row["load_s"], 2)
             row["warmup_s"] = 0.0
@@ -443,11 +474,13 @@ def findings(d):
     acc = [c for c in d["accuracy"]["configs"] if c["variant"] == "all" and c["map"] is not None]
     for ds_name, title in (("coco", "COCO"), ("openimages", "Open Images"), ("webcam", "the desk webcam frames")):
         cs = [c for c in acc if c["dataset"] == ds_name]
-        by = {f: max((c for c in cs if c["family"] == f), key=lambda c: c["map"], default=None) for f in ("yolo", "d3")}
+        by = {f: max((c for c in cs if c["family"] == f), key=lambda c: c["map"], default=None) for f in ("yolo", "d3", "d1")}
         if by["yolo"] and by["d3"]:
             out.append(f"Is each of the ten objects there, on {title} ({by['yolo']['images']} images): mean AP "
-                       f"{by['yolo']['map']:.2f} for {by['yolo']['label']}, the best YOLO setting, and "
-                       f"{by['d3']['map']:.2f} for {by['d3']['label']}, the best D3 setting.")
+                       f"{by['yolo']['map']:.2f} for {by['yolo']['label']}, the best YOLO setting, "
+                       + (f"{by['d3']['map']:.2f} for {by['d3']['label']}, the best D3 setting, and "
+                          f"{by['d1']['map']:.2f} for {by['d1']['label']}, the best d1 setting." if by["d1"] else
+                          f"and {by['d3']['map']:.2f} for {by['d3']['label']}, the best D3 setting."))
     rp = d["replay"]
     if rp.get("yolo_alone") and rp.get("yolo_both"):
         a, b = rp["yolo_alone"], rp["yolo_both"]
@@ -478,8 +511,40 @@ def findings(d):
         out.append(f"With the clocks locked at 25 W, d3-lite keeps the board at its current limit: the over-current alarm, which "
                    f"briefly slows CPU and GPU, fired {do['oc_per_s']:.0f} times a second"
                    + (f" (YOLO26n: {yo['oc_per_s']:.0f})" if yo else "") + ". D3's times include this throttling, as sustained use would.")
-    for why in CFG["d3"].get("excluded", {}).values():
+    out += findings_d1(d)
+    for why in [*CFG["d3"].get("excluded", {}).values(), *CFG.get("d1", {}).get("excluded", {}).values()]:
         out.append(why)
+    return out
+
+
+def findings_d1(d):
+    """d1 against D3 (and YOLO), where d1 was measured."""
+    out = []
+    w, bs = CFG["d1"]["width"], CFG["d3"]["default_batch"]
+    at = {(x["model"], x["kernels"], x["key"]): x for x in d["d1_speed"]}
+    d1 = at.get(("d1-2B", "eager", f"dash-s{w}"))
+    dl = next((x for x in d["d3_speed"] if x["model"] == "d3-lite" and x["kernels"] == "fla" and x["key"] == f"dash-s{w}"
+               and x["batch_size"] == bs), None)
+    if d1 and dl:
+        faster = dl["ms"] / d1["ms"]
+        out.append(f"d1-2B answers the dashboard's {d1['n_questions']} questions in {d1['ms'] / 1000:.2f} s, d3-lite in "
+                   f"{dl['ms'] / 1000:.2f} s: " + (f"d1-2B is {faster:.1f} times faster" if faster >= 1.1 else
+                                                   f"d3-lite is {1 / faster:.1f} times faster" if faster <= 0.9 else "about the same")
+                   + (f", with {joules(d1['energy_j'])} against {joules(dl['energy_j'])} per answer round" if d1.get("energy_j") and dl.get("energy_j") else "")
+                   + (f" and {d1['mem_mb'] / 1024:.1f} GB of memory against {dl['mem_mb'] / 1024:.1f} GB" if d1.get("mem_mb") and dl.get("mem_mb") else "")
+                   + ".")
+    q1, q16 = at.get(("d1-2B", "eager", f"q1-s{w}")), at.get(("d1-2B", "eager", f"q16-s{w}"))
+    if q1 and q16:
+        out.append(f"d1-2B reads all of a frame's questions in one pass: 16 yes/no questions take {q16['ms'] / 1000:.2f} s, "
+                   f"one takes {q1['ms'] / 1000:.2f} s.")
+    box = at.get(("d1-2B", "eager", f"dashbox-s{w}"))
+    if d1 and box:
+        out.append(f"d1-2B can also draw boxes, which D3 cannot: adding \"{CFG['d1']['boxes']}\" as a boxes question to the "
+                   f"dashboard's questions takes the answer from {d1['ms'] / 1000:.2f} s to {box['ms'] / 1000:.2f} s.")
+    comp = at.get(("d1-2B", "compile", f"dash-s{w}"))
+    if d1 and comp:
+        out.append(f"torch.compile changes d1-2B's dashboard answer from {d1['ms'] / 1000:.2f} s to {comp['ms'] / 1000:.2f} s"
+                   + (f", after {comp['warmup_s']:.0f} s of compiling and warming up" if comp.get("warmup_s") else "") + ".")
     return out
 
 
@@ -495,15 +560,17 @@ def analyse(run):
                          "pos": {c: sum(1 for it in ds["items"] if it["gt"].get(c) == 1) for c in CLASSES},
                          "neg": {c: sum(1 for it in ds["items"] if it["gt"].get(c) == 0) for c in CLASSES}}
                      for n in ("coco", "openimages", "webcam") if (ds := common.dataset(n))},
-        "yolo_speed": yolo_speed(jobs), "d3_speed": d3_speed(jobs),
+        "yolo_speed": yolo_speed(jobs), "d3_speed": d3_speed(jobs), "d1_speed": d3_speed(jobs, runner="d1"),
         "accuracy": accuracy(jobs), "replay": replay(jobs), "coldstart": coldstart(jobs),
-        "power": {"yolo": yolo_speed(jobs, "power"), "d3": d3_speed(jobs, "power")},
+        "power": {"yolo": yolo_speed(jobs, "power"), "d3": d3_speed(jobs, "power"), "d1": d3_speed(jobs, "power", "d1")},
         "failures": failures(jobs), "jobs_total": len(jobs),
         "dashboard_questions": common.read_json(os.path.join(common.DEMO_MODELS, "d3_questions.json"), {}).get("questions", []),
     }
     times = defaultdict(list)
-    for r in ok(jobs, "accuracy", "d3"):
+    for r in ok(jobs, "accuracy"):
         j = r["job"]
+        if j["runner"] not in QA:
+            continue
         for ds_name, rows in r["raw"]["datasets"].items():
             times[f"{ds_name}:{j['model']}-{j['size']}"] += [x["ms"] for x in rows]
     d["accuracy_times"] = {k: rnd(float(np.median(v)), 1) for k, v in times.items() if v}
